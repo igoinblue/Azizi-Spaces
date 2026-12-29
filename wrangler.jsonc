@@ -10,8 +10,12 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
-  "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "Board" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Board"] }]
+  "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "Board" }, { "name": "DIRECTORY", "class_name": "Directory" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Board"] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }],
+
+  // "invite": new accounts need an invite link (the first account does not).
+  // "open": anyone can create an account.
+  "vars": { "SIGNUP": "invite" }
 
   // Images are kept with their board until you turn this on. R2 is about ten
   // times cheaper for lots of images. See "Lots of images" in README.md.

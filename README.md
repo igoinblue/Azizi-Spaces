@@ -2,7 +2,7 @@
 
 A shared online whiteboard built on [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT license), made to cost as little as possible to host.
 
-Excalidraw provides the canvas: shapes, arrows, pen, text, images, frames, libraries, undo and export. This project adds what its package leaves out: saved boards, live editing through a link, image storage, sticky notes, and a list of your boards. It runs on Cloudflare Workers, where each board sleeps when nobody is using it.
+Excalidraw provides the canvas: shapes, arrows, pen, text, images, frames, libraries, undo and export. This project adds what its package leaves out: accounts, teams, saved boards, sharing, live editing, image storage and sticky notes. It runs on Cloudflare Workers, where each board sleeps when nobody is using it.
 
 ## Put it online
 
@@ -16,11 +16,34 @@ npm run deploy
 
 The last command prints your address, such as `https://whiteboard.<your-subdomain>.workers.dev`. Change `name` in `wrangler.jsonc` first if you want a different one.
 
-**Do this too:** without a key, anyone who finds the address can create boards on your account. Set one, and only people who enter it can create or delete boards. People with a board's link can still open and edit that board.
+**Open that address right away and create your account.** The first account runs the site. After that, new people need an invite link from a team admin. To let anyone sign up, set `SIGNUP` to `open` in `wrangler.jsonc` and deploy again.
 
-```
-npx wrangler secret put CREATE_KEY
-```
+## Teams and sharing
+
+| Who | What they can do |
+| --- | --- |
+| Team admin | Invite and remove people, change roles, rename or delete the team |
+| Team member | Create boards, and open boards shared with the team |
+| Board owner | Choose who can open the board, move it to another team, delete it |
+| Guest with a link | View or edit one board without an account, if its owner allows that |
+
+A new board can be edited by its team. A private board is hidden from everyone else, team admins included. When someone leaves or is removed, an admin takes over their boards, private ones too. Deleted boards stay in the trash for 30 days.
+
+The server checks access on every live connection and image, and a change takes effect at once for people who have the board open.
+
+Boards made with the earlier version, before accounts, keep working for anyone with the link. Someone signed in can add one to a team from Share, and its owner can then turn the link off.
+
+## Sign-in
+
+Email and password work with no setup. The site sends no email, so it does not check that an address belongs to the person who typed it. If someone forgets their password, the person who runs the site makes a one-time reset link under Your account.
+
+To add a "Continue with Google" button, which is free:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of type Web application.
+2. Add `https://<your address>/api/google/callback` as an authorized redirect URI.
+3. Run `npx wrangler secret put GOOGLE_CLIENT_ID` and `npx wrangler secret put GOOGLE_CLIENT_SECRET`, and paste each value.
+
+This was tested against a stand-in for Google's server, not Google itself.
 
 ## Lots of images
 
@@ -41,7 +64,7 @@ Prices checked 29 December 2026 on Cloudflare's [Durable Objects](https://develo
 
 | Use | Monthly cost |
 | --- | --- |
-| Team of 10, five of them on one board 4 hours every day | $0 (about 14% of the free daily allowance) |
+| Team of 10, five of them on one board 4 hours every day | $0 (about 15% of the free daily allowance) |
 | 60 people across 20 boards, 6 hours every workday | about $16 (paid plan: $5 minimum, plus use) |
 | 100 GB of images in R2, about 500,000 pictures | about $1.70 more |
 
@@ -53,22 +76,26 @@ Free plan limits, per day: about 28 hours of awake board time added up across al
 
 ```
 npm run dev     # http://localhost:8787
-npm test        # real browsers on one board; needs `npm run dev` running
-                # and, the first time, `npx playwright install chromium`
+npm test        # access rules, then real browsers on one board; the first time,
+                # run `npx playwright install chromium`
 ```
 
 | File | What is in it |
 | --- | --- |
 | `client/board.jsx` | The board page: Excalidraw plus our menu, notes and Share |
 | `client/sync.js` | Live editing, saving, offline changes, image upload |
-| `client/home.js` | The list of boards |
-| `src/worker.js` | The server |
+| `client/teams.jsx` | The team's boards and members |
+| `client/share.jsx` | Who can open a board |
+| `client/account.jsx` | Sign-in, invites, your account |
+| `src/worker.js` | The front door, and each board's contents |
+| `src/directory.js` | Accounts, teams and access rules |
+| `src/google.js` | Sign in with Google |
 | `src/rules.js` | What a board accepts, and which change wins |
 
 To update Excalidraw, raise its version in `package.json` and run the tests.
 
 ## Not in this version
 
-Accounts, view-only links, comments, voting, templates and version history. Limits per board: 50 people, 20,000 items, 5,000 images.
+Comments, voting, templates, version history, board previews, and deleting your own account. Limits per board: 50 people, 20,000 items, 5,000 images.
 
 Excalidraw is under the MIT license, copyright Excalidraw. The Figtree typeface is under the SIL Open Font License (`client/public/figtree-LICENSE.txt`).

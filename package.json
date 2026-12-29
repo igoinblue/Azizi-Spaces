@@ -1,13 +1,13 @@
 {
   "name": "whiteboard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "vite build",
     "dev": "vite build && wrangler dev",
     "deploy": "vite build && wrangler deploy",
-    "test": "node test/live.mjs"
+    "test": "vite build && node test/access.mjs && node test/live.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

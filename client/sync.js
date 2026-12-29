@@ -17,7 +17,7 @@ const key = (e) => `${e.version}:${e.versionNonce}`;
 export class Sync {
   constructor({ url, filesUrl, name, onState }) {
     Object.assign(this, { url, filesUrl, name, onState });
-    this.api = null; this.status = 'connecting'; this.title = ''; this.me = null;
+    this.api = null; this.status = 'connecting'; this.role = 'view'; this.title = ''; this.me = null;
     this.peers = new Map();
     this.sent = new Map();     // id -> version others have seen
     this.saved = new Map();    // id -> version the server has stored
@@ -43,7 +43,7 @@ export class Sync {
     setInterval(() => { this.flushWaiting(); this.syncFiles(); }, 700);
   }
 
-  state() { this.onState({ status: this.status, title: this.title, name: this.name, people: this.peers.size + 1, dirty: this.status !== 'missing' && this.dirty().length > 0 }); }
+  state() { this.onState({ status: this.status, role: this.role, title: this.title, name: this.name, people: this.peers.size + 1, dirty: this.dirty().length > 0 }); }
   setStatus(s) { this.status = s; this.state(); }
 
   // ---- connection ----
@@ -55,7 +55,8 @@ export class Sync {
     ws.onmessage = (e) => { if (ws !== this.ws) return; this.heard = Date.now(); if (e.data !== 'pong') this.receive(JSON.parse(e.data)); };
     ws.onclose = (e) => {
       if (ws !== this.ws) return;
-      if (e.code === 4404 || e.code === 4429) { this.ws = null; return this.setStatus(e.code === 4404 ? 'missing' : 'full'); }
+      const end = { 4404: 'missing', 4429: 'full', 4403: e.reason === 'denied' ? 'denied' : 'signin' }[e.code];
+      if (end) { this.ws = null; document.activeElement?.blur(); /* closes an open text box cleanly */ return this.setStatus(end); }
       this.lost();
     };
   }
@@ -73,7 +74,10 @@ export class Sync {
   // ---- outgoing ----
   elements() { return this.api?.getSceneElementsIncludingDeleted() ?? []; }
 
+  get canEdit() { return this.role !== 'view'; }
+
   dirty() {
+    if (!this.canEdit) return [];
     return this.elements().filter((e) => this.saved.get(e.id) !== key(e)
       && (this.saved.has(e.id) || !(e.isDeleted || isInvisiblySmallElement(e))) // never saved and already gone: nothing to say
       && this.unsaved.get(e.id)?.k !== key(e));
@@ -103,7 +107,7 @@ export class Sync {
     if (!this.peers.size || this.liveTimer) return; // alone on the board: send nothing
     this.liveTimer = setTimeout(() => {
       this.liveTimer = null;
-      const els = this.elements().filter((e) => this.sent.get(e.id) !== key(e) && (this.sent.has(e.id) || !(e.isDeleted || isInvisiblySmallElement(e))));
+      const els = !this.canEdit ? [] : this.elements().filter((e) => this.sent.get(e.id) !== key(e) && (this.sent.has(e.id) || !(e.isDeleted || isInvisiblySmallElement(e))));
       if (!els.length && !this.cursorDirty) return;
       const m = { t: 'live' };
       if (this.cursorDirty) m.c = this.cursor;
@@ -146,7 +150,7 @@ export class Sync {
   receive(m) {
     switch (m.t) {
       case 'init': {
-        this.me = m.me; this.retry = 0; this.peers = new Map(m.peers.map((p) => [p.id, p]));
+        this.me = m.me; this.name = m.me.name.replace(/ \(guest\)$/, ''); this.role = m.role; this.retry = 0; this.peers = new Map(m.peers.map((p) => [p.id, p]));
         if (this.titleDirty) this.titleDirty = false; else this.title = m.title;
         this.inflight.clear(); this.unsaved.clear();
         this.saved = new Map(m.els.map((e) => [e.id, key(e)]));
@@ -181,6 +185,9 @@ export class Sync {
         this.peers.delete(m.id);
         for (const [id, u] of this.unsaved) if (u.by === m.id) this.unsaved.delete(id); // they left mid-change: whoever remains saves it
         this.showPeople(); this.changed(); this.state(); break;
+      case 'role':
+        if ((m.role === 'view') !== (this.role === 'view')) this.api.setToast({ message: m.role === 'view' ? 'You can now only view this board.' : 'You can now edit this board.', duration: 5000 });
+        this.role = m.role; this.state(); break;
       case 'title': this.title = m.title; this.state();
     }
   }
@@ -223,8 +230,8 @@ export class Sync {
       if (e.type !== 'image' || e.isDeleted || !e.fileId) continue;
       const f = this.files.get(e.fileId), here = local[e.fileId];
       if (f === 'busy' || (typeof f === 'number' && f > now)) continue;
-      if (here && f !== 'have') this.upload(e.fileId, here);
-      else if (here && e.status !== 'saved') this.markSaved(e.fileId);
+      if (here && f !== 'have') { if (this.canEdit) this.upload(e.fileId, here); }
+      else if (here && this.canEdit && e.status !== 'saved') this.markSaved(e.fileId);
       else if (!here && f !== 'have' && e.status === 'saved') this.download(e.fileId);
     }
   }

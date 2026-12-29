@@ -1,0 +1,414 @@
+import { DurableObject } from 'cloudflare:workers';
+
+const DAY = 86_400_000;
+const SESSION_DAYS = 60, INVITE_DAYS = 14, RESET_HOURS = 24, TRASH_DAYS = 30;
+const LIMITS = { teamsPerPerson: 50, boardsPerTeam: 2000, membersPerTeam: 500 };
+const ID = /^[A-Za-z0-9]{22}$/;
+const RANK = { none: 0, view: 1, edit: 2, manage: 3 };
+export const best = (...roles) => roles.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'none');
+
+class Problem extends Error { constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; } }
+const stop = (status, message, extra) => { throw new Problem(status, message, extra); };
+
+export function randomId(length = 22) {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  while (out.length < length) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < 248 && out.length < length) out += abc[b % 62]; // 248 = 4 * 62, avoids bias
+  return out;
+}
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const sha = async (s) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+const same = (a, b) => { const e = new TextEncoder(), x = e.encode(a), y = e.encode(b); return x.length === y.length && crypto.subtle.timingSafeEqual(x, y); };
+
+const text = (v, what, max = 80) => { const s = typeof v === 'string' ? v.trim() : ''; if (!s) stop(400, `Enter ${what}.`); return s.slice(0, max); };
+const email = (v) => { const s = String(v ?? '').trim().toLowerCase(); if (s.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) stop(400, 'Enter a valid email address.'); return s; };
+const oneOf = (v, list) => (list.includes(v) ? v : stop(400, 'That is not a valid choice.'));
+// Browsers stretch the password (600,000 rounds of PBKDF2) before sending it, so
+// what arrives is already a random-looking 256-bit key. See client/api.js.
+const passKey = (v) => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : stop(400, 'Enter a password.'));
+
+/**
+ * Accounts, teams, and who may open which board. There is one of these for the
+ * whole site. Board contents live elsewhere, one Durable Object per board.
+ */
+export class Directory extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.tries = new Map(); // failed sign-ins, kept in memory only
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, pass TEXT, salt TEXT, google TEXT UNIQUE, owner INTEGER NOT NULL DEFAULT 0, created INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT NOT NULL, expires INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS resets (hash TEXT PRIMARY KEY, user TEXT NOT NULL, expires INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, created INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS members (team TEXT, user TEXT, role TEXT NOT NULL, joined INTEGER, PRIMARY KEY (team, user)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS members_user ON members (user);
+      CREATE TABLE IF NOT EXISTS invites (token TEXT PRIMARY KEY, team TEXT NOT NULL, role TEXT NOT NULL, by TEXT, expires INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS boards (id TEXT PRIMARY KEY, team TEXT NOT NULL, owner TEXT NOT NULL, title TEXT NOT NULL, team_access TEXT NOT NULL, link_access TEXT NOT NULL, created INTEGER, updated INTEGER, trashed INTEGER) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS boards_team ON boards (team);
+      CREATE TABLE IF NOT EXISTS board_people (board TEXT, user TEXT, role TEXT NOT NULL, PRIMARY KEY (board, user)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS visits (user TEXT, board TEXT, at INTEGER, star INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, board)) WITHOUT ROWID;`);
+  }
+
+  all(q, ...a) { return this.sql.exec(q, ...a).toArray(); }
+  one(q, ...a) { return this.all(q, ...a)[0]; }
+  run(q, ...a) { this.sql.exec(q, ...a); }
+  tx(f) { return this.ctx.storage.transactionSync(f); }
+  boardObject(id) { return this.env.BOARD.get(this.env.BOARD.idFromName(id)); }
+
+  // ---------- who may do what ----------
+  role(userId, board) {
+    if (!board || board.trashed) return 'none';
+    if (userId) {
+      if (board.owner === userId) return 'manage';
+      const member = this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', board.team, userId);
+      if (member) return best(board.team_access, board.link_access, this.one('SELECT role FROM board_people WHERE board = ? AND user = ?', board.id, userId)?.role ?? 'none');
+    }
+    return board.link_access;
+  }
+  async whoIs(token) {
+    if (!token) return null;
+    return this.one('SELECT u.id, u.email, u.name, u.owner, u.google IS NOT NULL AS google, u.pass IS NOT NULL AS pass FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ? AND s.expires > ?', await sha(token), Date.now()) ?? null;
+  }
+  /** Asked by the front door for every live connection and image request. */
+  async access(token, boardId, visiting = false) {
+    const board = this.one('SELECT * FROM boards WHERE id = ?', boardId), user = await this.whoIs(token);
+    if (!board) return { known: false, user: user && { id: user.id, name: user.name } };
+    const role = this.role(user?.id, board);
+    if (visiting && user && role !== 'none') this.run('INSERT INTO visits (user, board, at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at', user.id, boardId, Date.now());
+    return { known: true, role, user: user && { id: user.id, name: user.name } };
+  }
+  /** Asked by a board after its sharing changed, about the people on it now. */
+  rolesFor(boardId, userIds) {
+    const board = this.one('SELECT * FROM boards WHERE id = ?', boardId);
+    return board ? userIds.map((u) => this.role(u, board)) : userIds.map(() => 'none');
+  }
+  /** Told by a board that its contents or name changed. */
+  touched(boardId, title) {
+    if (title) this.run('UPDATE boards SET title = ?, updated = ? WHERE id = ?', title, Date.now(), boardId);
+    else this.run('UPDATE boards SET updated = ? WHERE id = ?', Date.now(), boardId);
+  }
+  recheck(ids, dropUser) { return Promise.all(ids.map((id) => this.boardObject(id).recheck(dropUser).catch(() => {}))); }
+  visitedBy(user, team) {
+    return this.all(`SELECT v.board FROM visits v JOIN boards b ON b.id = v.board WHERE v.user = ? AND v.at > ? ${team ? 'AND b.team = ?' : ''}`, ...[user, Date.now() - 7 * DAY, team].filter((x) => x !== undefined)).map((r) => r.board);
+  }
+
+  // ---------- requests ----------
+  async fetch(request) {
+    try {
+      const url = new URL(request.url), path = url.pathname.replace(/^\/api\//, '').split('/'), method = request.method;
+      const token = request.headers.get('x-wb-session') || '', ip = request.headers.get('cf-connecting-ip') || 'local';
+      const body = method === 'GET' || method === 'DELETE' ? {} : (await request.json().catch(() => null)) ?? {};
+      const me = await this.whoIs(token);
+      const out = await this.route(`${method} ${path[0]}`, path.slice(1), { me, token, ip, body, url });
+      if (out?.session !== undefined) return Response.json({ ok: true, ...out.body }, { headers: { 'x-wb-set-session': out.session ?? '' } });
+      return Response.json(out ?? { ok: true });
+    } catch (e) {
+      if (e instanceof Problem) return Response.json({ error: e.message, ...e.extra }, { status: e.status });
+      console.error(e);
+      return Response.json({ error: 'Something went wrong. Try again.' }, { status: 500 });
+    }
+  }
+
+  async route(key, [a, b, c], ctx) {
+    const { me, body } = ctx;
+    switch (key) { // open to everyone
+      case 'GET me': return this.home(me);
+      case 'POST signup': return this.signup(ctx);
+      case 'POST signin': return this.signin(ctx);
+      case 'POST reset': return this.finishReset(a, ctx);
+      case 'GET invites': return this.showInvite(a, me);
+      case 'GET boards': return this.showBoard(a, me);
+      case 'POST signout': if (ctx.token) this.run('DELETE FROM sessions WHERE hash = ?', await sha(ctx.token)); return { session: null };
+    }
+    if (!me) stop(401, 'Sign in first.');
+    switch (key) {
+      case 'PATCH me': return this.updateMe(me, body);
+      case 'POST reset-links': return this.makeReset(me, body);
+      case 'POST invites': return this.acceptInvite(a, me);
+      case 'POST teams':
+        if (!a) return this.createTeam(me, body);
+        if (b === 'invites') return this.makeInvite(a, me, body);
+        if (b === 'boards') return this.createBoard(a, me, body);
+        break;
+      case 'GET teams': return this.showTeam(a, me);
+      case 'PATCH teams':
+        if (b === 'members' && c) return this.setMember(a, c, me, body);
+        this.admin(a, me); this.run('UPDATE teams SET name = ? WHERE id = ?', text(body.name, 'a team name', 60), a); return;
+      case 'DELETE teams':
+        if (b === 'members' && c) return this.removeMember(a, c, me);
+        if (b === 'invites' && c) { this.admin(a, me); this.run('DELETE FROM invites WHERE token = ? AND team = ?', c, a); return; }
+        if (!b) return this.deleteTeam(a, me);
+        break;
+      case 'POST boards': if (b === 'claim') return this.claimBoard(a, me, body); break;
+      case 'PATCH boards': return this.updateBoard(a, me, body);
+      case 'PUT boards': if (b === 'people' && c) return this.shareWith(a, c, me, body); break;
+      case 'DELETE boards': return this.destroyBoard(a, me);
+    }
+    stop(404, 'Not found.');
+  }
+
+  // ---------- accounts ----------
+  home(me) {
+    const open = this.env.SIGNUP === 'open', first = !this.one('SELECT 1 FROM users LIMIT 1');
+    return {
+      me: me && { ...me, owner: !!me.owner, google: !!me.google, pass: !!me.pass }, google: !!(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET), signup: open || first ? 'open' : 'invite', first,
+      teams: me ? this.all('SELECT t.id, t.name, m.role FROM members m JOIN teams t ON t.id = m.team WHERE m.user = ? ORDER BY t.name COLLATE NOCASE', me.id) : [],
+    };
+  }
+  async newSession(user) {
+    const token = randomId(43), now = Date.now();
+    this.run('DELETE FROM sessions WHERE user = ? AND expires < ?', user, now);
+    this.run('INSERT INTO sessions (hash, user, expires) VALUES (?, ?, ?)', await sha(token), user, now + SESSION_DAYS * DAY);
+    return token;
+  }
+  validInvite(token) {
+    return token ? this.one('SELECT i.*, t.name AS teamName FROM invites i JOIN teams t ON t.id = i.team WHERE i.token = ? AND i.expires > ?', String(token), Date.now()) : undefined;
+  }
+  /** Until the site is set to open, new accounts need an invite. The very first account runs the site. */
+  addUser({ email: address, name, pass = null, salt = null, google = null, invite }) {
+    const first = !this.one('SELECT 1 FROM users LIMIT 1'), inv = this.validInvite(invite);
+    if (!first && !inv && this.env.SIGNUP !== 'open') stop(403, 'You need an invite link to create an account here.');
+    if (this.one('SELECT 1 FROM users WHERE email = ?', address)) stop(409, 'There is already an account with that email. Sign in instead.');
+    const id = randomId();
+    this.tx(() => {
+      this.run('INSERT INTO users (id, email, name, pass, salt, google, owner, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, address, name, pass, salt, google, first ? 1 : 0, Date.now());
+      if (inv) this.join(inv, id);
+      else this.createTeam({ id }, { name: `${name}'s team` });
+    });
+    return id;
+  }
+  slow(key, max, minutes, count = true) {
+    const now = Date.now(), t = this.tries.get(key);
+    if (this.tries.size > 20_000) this.tries.clear();
+    if (t && t.until > now && t.n >= max) stop(429, 'Too many tries. Wait a few minutes, then try again.');
+    if (count) this.tries.set(key, t && t.until > now ? { ...t, n: t.n + 1 } : { n: 1, until: now + minutes * 60_000 });
+  }
+  async signup({ body, ip }) {
+    this.slow(`up ${ip}`, 30, 60);
+    const address = email(body.email), name = text(body.name, 'your name', 40), key = passKey(body.key), salt = randomId();
+    const pass = await sha(`${salt}:${key}`);
+    const id = this.addUser({ email: address, name, pass, salt, invite: body.invite });
+    return { session: await this.newSession(id) };
+  }
+  async signin({ body, ip }) {
+    const address = email(body.email), key = passKey(body.key), wrong = () => stop(401, 'That email and password do not match.');
+    this.slow(`in ${ip}`, 50, 15); this.slow(`in ${ip} ${address}`, 10, 15); this.slow(`in ${address}`, 100, 60);
+    const u = this.one('SELECT id, pass, salt FROM users WHERE email = ?', address);
+    const given = await sha(`${u?.salt ?? 'none'}:${key}`);
+    if (!u?.pass || !same(given, u.pass)) wrong();
+    this.tries.delete(`in ${ip} ${address}`);
+    return { session: await this.newSession(u.id) };
+  }
+  /** Called by the front door once Google has confirmed who this is. */
+  async googleSignIn({ sub, address, name, invite, token }) {
+    try {
+      const me = await this.whoIs(token), known = this.one('SELECT id FROM users WHERE google = ?', sub);
+      if (me) { // already signed in: connect Google to this account
+        if (known && known.id !== me.id) stop(409, 'That Google account belongs to another account here.');
+        this.run('UPDATE users SET google = ? WHERE id = ?', sub, me.id);
+        return { next: '/account' };
+      }
+      if (known) return { session: await this.newSession(known.id) };
+      // Emails typed at sign-up are not checked, so an email match alone must not link accounts.
+      if (this.one('SELECT 1 FROM users WHERE email = ?', address)) stop(409, 'That email already has an account with a password. Sign in with the password, then connect Google under Your account.');
+      return { session: await this.newSession(this.addUser({ email: address, name: (name || address.split('@')[0]).slice(0, 40), google: sub, invite })) };
+    } catch (e) { if (e instanceof Problem) return { error: e.message }; throw e; }
+  }
+  async updateMe(me, body) {
+    if (body.name !== undefined) this.run('UPDATE users SET name = ? WHERE id = ?', text(body.name, 'your name', 40), me.id);
+    if (body.key !== undefined) {
+      this.slow(`pw ${me.id}`, 10, 15);
+      const u = this.one('SELECT pass, salt FROM users WHERE id = ?', me.id);
+      if (u.pass && !same(await sha(`${u.salt}:${passKey(body.current)}`), u.pass)) stop(403, 'Your current password is not right.');
+      return { session: await this.setPassword(me.id, passKey(body.key)) };
+    }
+  }
+  /** Changes a password and signs that person out everywhere else. */
+  async setPassword(user, key) {
+    const salt = randomId(), pass = await sha(`${salt}:${key}`);
+    this.tx(() => { this.run('UPDATE users SET pass = ?, salt = ? WHERE id = ?', pass, salt, user); this.run('DELETE FROM sessions WHERE user = ?', user); this.run('DELETE FROM resets WHERE user = ?', user); });
+    await this.recheck(this.visitedBy(user), user);
+    return this.newSession(user);
+  }
+  async makeReset(me, body) {
+    if (!me.owner) stop(403, 'Only the person who runs this site can do that.');
+    const u = this.one('SELECT id, name FROM users WHERE email = ?', email(body.email));
+    if (!u) stop(404, 'Nobody here uses that email.');
+    const token = randomId(43);
+    this.run('DELETE FROM resets WHERE user = ?', u.id);
+    this.run('INSERT INTO resets (hash, user, expires) VALUES (?, ?, ?)', await sha(token), u.id, Date.now() + RESET_HOURS * 3_600_000);
+    return { token, name: u.name };
+  }
+  async finishReset(token, { body, ip }) {
+    this.slow(`rs ${ip}`, 20, 15);
+    const r = this.one('SELECT r.user, u.email FROM resets r JOIN users u ON u.id = r.user WHERE r.hash = ? AND r.expires > ?', await sha(String(token)), Date.now());
+    if (!r) stop(404, 'This link has expired or was already used. Ask for a new one.');
+    if (body.key === undefined) return { email: r.email }; // the browser needs it to stretch the password
+    return { session: await this.setPassword(r.user, passKey(body.key)) };
+  }
+
+  // ---------- teams ----------
+  member(team, me) { return this.one('SELECT role FROM members WHERE team = ? AND user = ?', String(team), me.id)?.role ?? stop(404, 'You are not in that team.'); }
+  admin(team, me) { if (this.member(team, me) !== 'admin') stop(403, 'Only team admins can do that.'); }
+  createTeam(me, body) {
+    if (this.all('SELECT 1 FROM members WHERE user = ?', me.id).length >= LIMITS.teamsPerPerson) stop(400, 'You are in too many teams to add another.');
+    const id = randomId(), name = text(body.name, 'a team name', 60), now = Date.now();
+    this.run('INSERT INTO teams (id, name, created) VALUES (?, ?, ?)', id, name, now);
+    this.run("INSERT INTO members (team, user, role, joined) VALUES (?, ?, 'admin', ?)", id, me.id, now);
+    return { id };
+  }
+  showTeam(id, me) {
+    const role = this.member(id, me);
+    const boards = this.all(`SELECT b.id, b.title, b.team_access, b.link_access, b.owner, b.created, b.updated, b.trashed, b.team, b.owner = ? AS mine, u.name AS ownerName, v.at AS opened, v.star AS star, p.role AS personal
+      FROM boards b JOIN users u ON u.id = b.owner LEFT JOIN visits v ON v.board = b.id AND v.user = ? LEFT JOIN board_people p ON p.board = b.id AND p.user = ? WHERE b.team = ?`, me.id, me.id, me.id, id)
+      .filter((b) => b.mine || (!b.trashed && (b.team_access !== 'none' || b.link_access !== 'none' || b.personal)))
+      .filter((b) => b.mine || b.team_access !== 'none' || b.personal || b.opened) // a private board shared by link is not advertised
+      .map((b) => ({ id: b.id, title: b.title, owner: b.ownerName, mine: !!b.mine, role: b.mine ? 'manage' : this.role(me.id, b), team: b.team_access, link: b.link_access, created: b.created, updated: b.updated, trashed: b.trashed, opened: b.opened, star: !!b.star }));
+    return {
+      ...this.one('SELECT id, name FROM teams WHERE id = ?', id), role, boards,
+      members: this.all('SELECT u.id, u.name, u.email, m.role, m.joined FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE', id),
+      invites: role === 'admin' ? this.all('SELECT token, role, expires FROM invites WHERE team = ? AND expires > ? ORDER BY expires', id, Date.now()) : [],
+    };
+  }
+  makeInvite(team, me, body) {
+    this.admin(team, me);
+    const role = oneOf(body.role, ['member', 'admin']), token = randomId(), now = Date.now();
+    this.run('DELETE FROM invites WHERE expires < ?', now);
+    if (this.all('SELECT 1 FROM invites WHERE team = ?', team).length >= 50) stop(400, 'There are too many open invite links. Turn some off first.');
+    this.run('INSERT INTO invites (token, team, role, by, expires) VALUES (?, ?, ?, ?, ?)', token, team, role, me.id, now + INVITE_DAYS * DAY);
+    return { token, role, expires: now + INVITE_DAYS * DAY };
+  }
+  showInvite(token, me) {
+    const i = this.validInvite(token) ?? stop(404, 'This invite link has expired or was turned off. Ask for a new one.');
+    return { team: i.team, name: i.teamName, by: this.one('SELECT name FROM users WHERE id = ?', i.by)?.name, joined: !!(me && this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', i.team, me.id)) };
+  }
+  join(invite, user) {
+    if (this.all('SELECT 1 FROM members WHERE team = ?', invite.team).length >= LIMITS.membersPerTeam) stop(400, 'That team is full.');
+    this.run('INSERT OR IGNORE INTO members (team, user, role, joined) VALUES (?, ?, ?, ?)', invite.team, user, invite.role, Date.now());
+  }
+  async acceptInvite(token, me) {
+    const i = this.validInvite(token) ?? stop(404, 'This invite link has expired or was turned off. Ask for a new one.');
+    this.join(i, me.id);
+    await this.recheck(this.visitedBy(me.id, i.team));
+    return { team: i.team };
+  }
+  lastAdmin(team, user) {
+    const admins = this.all("SELECT user FROM members WHERE team = ? AND role = 'admin'", team);
+    return admins.length === 1 && admins[0].user === user;
+  }
+  setMember(team, user, me, body) {
+    this.admin(team, me);
+    const role = oneOf(body.role, ['member', 'admin']);
+    if (role === 'member' && this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first.');
+    this.run('UPDATE members SET role = ? WHERE team = ? AND user = ?', role, team, user);
+  }
+  async removeMember(team, user, me) {
+    const leaving = user === me.id;
+    if (leaving) this.member(team, me); else this.admin(team, me);
+    if (!this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', team, user)) stop(404, 'They are not in this team.');
+    if (this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first, or delete the team.');
+    // Their boards stay with the team: an admin takes them over.
+    const heir = leaving ? this.one("SELECT user FROM members WHERE team = ? AND role = 'admin' AND user != ? ORDER BY joined LIMIT 1", team, user).user : me.id;
+    const affected = [...new Set([...this.visitedBy(user, team), ...this.all('SELECT id FROM boards WHERE team = ? AND owner = ?', team, user).map((r) => r.id)])];
+    this.tx(() => {
+      this.run('DELETE FROM members WHERE team = ? AND user = ?', team, user);
+      this.run('DELETE FROM board_people WHERE user = ? AND board IN (SELECT id FROM boards WHERE team = ?)', user, team);
+      this.run('DELETE FROM board_people WHERE user = ? AND board IN (SELECT id FROM boards WHERE team = ? AND owner = ?)', heir, team, user);
+      this.run('UPDATE boards SET owner = ? WHERE team = ? AND owner = ?', heir, team, user);
+    });
+    await this.recheck(affected);
+  }
+  async deleteTeam(team, me) {
+    this.admin(team, me);
+    for (const { id } of this.all('SELECT id FROM boards WHERE team = ?', team)) await this.erase(id);
+    this.tx(() => { for (const t of ['members', 'invites']) this.run(`DELETE FROM ${t} WHERE team = ?`, team); this.run('DELETE FROM teams WHERE id = ?', team); });
+  }
+
+  // ---------- boards ----------
+  board(id) { return ID.test(id ?? '') ? this.one('SELECT * FROM boards WHERE id = ?', id) : undefined; }
+  owned(id, me) { const b = this.board(id); if (!b || b.owner !== me.id) stop(403, 'Only the board owner can do that.'); return b; }
+  roomFor(team) { if (this.one('SELECT COUNT(*) AS n FROM boards WHERE team = ?', team).n >= LIMITS.boardsPerTeam) stop(400, 'This team has reached its limit of boards.'); }
+  addBoard(id, team, me, title, teamAccess, link) {
+    const now = Date.now();
+    this.run('INSERT INTO boards (id, team, owner, title, team_access, link_access, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, team, me.id, title, teamAccess, link, now, now);
+    this.run('INSERT OR IGNORE INTO visits (user, board, at) VALUES (?, ?, ?)', me.id, id, now);
+  }
+  async createBoard(team, me, body) {
+    this.member(team, me); this.roomFor(team);
+    const id = randomId(), title = text(body.title || 'Untitled board', 'a name');
+    await this.boardObject(id).create(id, title);
+    this.addBoard(id, team, me, title, oneOf(body.access ?? 'edit', ['none', 'view', 'edit']), 'none');
+    return { id };
+  }
+  /** Boards made before accounts existed stay open to anyone with the link until someone adds them to a team. */
+  async claimBoard(id, me, body) {
+    if (!ID.test(id ?? '')) stop(404, 'Not found.');
+    this.member(body.team, me); this.roomFor(body.team);
+    const title = await this.boardObject(id).oldTitle();
+    if (!title) stop(404, 'That board no longer exists.');
+    if (this.board(id)) stop(409, 'That board is already in a team.');
+    this.addBoard(id, body.team, me, title, 'edit', 'edit');
+  }
+  async showBoard(id, me) {
+    const b = this.board(id);
+    if (!b) return ID.test(id ?? '') && (await this.boardObject(id).oldTitle()) ? { id, old: true, role: 'edit' } : stop(404, 'Not found.');
+    const role = this.role(me?.id, b);
+    if (role === 'none') stop(me ? 403 : 401, 'You do not have access to this board.');
+    const inTeam = me && this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', b.team, me.id);
+    return {
+      id, role, title: b.title, link: b.link_access, inTeam: !!inTeam,
+      ...(inTeam ? {
+        team: b.team, teamName: this.one('SELECT name FROM teams WHERE id = ?', b.team).name, access: b.team_access, owner: this.one('SELECT id, name FROM users WHERE id = ?', b.owner),
+        people: this.all('SELECT u.id, u.name, p.role FROM board_people p JOIN users u ON u.id = p.user WHERE p.board = ? ORDER BY u.name COLLATE NOCASE', id),
+        members: role === 'manage' ? this.all('SELECT u.id, u.name, u.email FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE', b.team) : [],
+      } : {}),
+    };
+  }
+  async updateBoard(id, me, body) {
+    const b = this.board(id) ?? stop(404, 'Not found.');
+    if (body.star !== undefined) {
+      if (this.role(me.id, b) === 'none') stop(403, 'You do not have access to this board.');
+      this.run('INSERT INTO visits (user, board, at, star) VALUES (?, ?, 0, ?) ON CONFLICT DO UPDATE SET star = excluded.star', me.id, id, body.star ? 1 : 0);
+      return;
+    }
+    if (body.title !== undefined) {
+      if (RANK[this.role(me.id, b)] < RANK.edit) stop(403, 'You can only view this board.');
+      const title = text(body.title, 'a name');
+      this.run('UPDATE boards SET title = ? WHERE id = ?', title, id);
+      await this.boardObject(id).rename(title);
+      return;
+    }
+    this.owned(id, me);
+    const set = [];
+    if (body.access !== undefined) set.push(['team_access', oneOf(body.access, ['none', 'view', 'edit'])]);
+    if (body.link !== undefined) set.push(['link_access', oneOf(body.link, ['none', 'view', 'edit'])]);
+    if (body.trash !== undefined) { set.push(['trashed', body.trash ? Date.now() : null]); if (body.trash && !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + DAY); }
+    if (body.team !== undefined) { this.member(body.team, me); this.roomFor(body.team); set.push(['team', body.team]); }
+    this.tx(() => {
+      for (const [k, v] of set) this.run(`UPDATE boards SET ${k} = ? WHERE id = ?`, v, id); // k is one of the fixed names above
+      if (body.team !== undefined) this.run('DELETE FROM board_people WHERE board = ? AND user NOT IN (SELECT user FROM members WHERE team = ?)', id, body.team);
+    });
+    await this.recheck([id]);
+  }
+  async shareWith(id, user, me, body) {
+    const b = this.owned(id, me), role = oneOf(body.role, ['none', 'view', 'edit']);
+    if (user === me.id || !this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', b.team, user)) stop(400, 'Choose someone in this team.');
+    if (role === 'none') this.run('DELETE FROM board_people WHERE board = ? AND user = ?', id, user);
+    else this.run('INSERT OR REPLACE INTO board_people (board, user, role) VALUES (?, ?, ?)', id, user, role);
+    await this.recheck([id]);
+  }
+  async destroyBoard(id, me) {
+    if (!this.owned(id, me).trashed) stop(400, 'Move the board to the trash first.');
+    await this.erase(id);
+  }
+  async erase(id) {
+    await this.boardObject(id).destroy();
+    this.tx(() => { this.run('DELETE FROM boards WHERE id = ?', id); this.run('DELETE FROM board_people WHERE board = ?', id); this.run('DELETE FROM visits WHERE board = ?', id); });
+  }
+  /** Once a day while the trash holds anything: erase what has been there 30 days. */
+  async alarm() {
+    for (const { id } of this.all('SELECT id FROM boards WHERE trashed < ? LIMIT 100', Date.now() - TRASH_DAYS * DAY)) await this.erase(id);
+    if (this.one('SELECT 1 FROM boards WHERE trashed IS NOT NULL LIMIT 1')) await this.ctx.storage.setAlarm(Date.now() + DAY);
+  }
+}

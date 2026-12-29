@@ -1,4 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
+import { Directory } from './directory.js';
+import { google } from './google.js';
 import { accepts, beats, FILE_ID, IMAGE_TYPES, MAX_ELEMENT, MAX_FILE } from './rules.js';
 
 const BOARD_ID = /^[A-Za-z0-9]{22}$/;
@@ -10,24 +12,9 @@ const KEEP_DELETED = 24 * 60 * 60 * 1000; // so undo and brief disconnections st
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 const cleanName = (v, fallback, max = 80) => (typeof v === 'string' && v.trim().slice(0, max)) || fallback;
-const decode = (v) => { try { return decodeURIComponent(v ?? ''); } catch { return ''; } };
 
-function newBoardId() {
-  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let out = '';
-  while (out.length < 22) {
-    for (const b of crypto.getRandomValues(new Uint8Array(32))) {
-      if (b < 248 && out.length < 22) out += abc[b % 62]; // 248 = 4 * 62, avoids bias
-    }
-  }
-  return out;
-}
-
-async function keyMatches(given, wanted) {
-  const enc = new TextEncoder();
-  const [a, b] = await Promise.all([given, wanted].map((s) => crypto.subtle.digest('SHA-256', enc.encode(String(s ?? '')))));
-  return crypto.subtle.timingSafeEqual(a, b);
-}
+// What others on the board see. Account ids stay on the server.
+const shown = (p) => ({ id: p.id, name: p.user ? p.name : `${p.name} (guest)` });
 
 function imageResponse(body, type) {
   return new Response(body, { headers: {
@@ -38,56 +25,83 @@ function imageResponse(body, type) {
   } });
 }
 
+export { Directory };
+
+// __Host- cookies need https, which local development does not have.
+const cookieName = (url) => (url.protocol === 'https:' ? '__Host-wb' : 'wb');
+export function readCookie(request, name) {
+  return request.headers.get('cookie')?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
+}
+export const sessionCookie = (url, token) => `${cookieName(url)}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? 60 * 86_400 : 0}${url.protocol === 'https:' ? '; Secure' : ''}`;
+
+/** Browsers only show a close reason if the connection opened first. */
+function refuse(code, reason) {
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept(); server.close(code, reason);
+  return new Response(null, { status: 101, webSocket: client });
+}
+
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
-    // When CREATE_KEY is set, only people who know it can add or delete boards.
-    const allowed = async () => !env.CREATE_KEY || keyMatches(decode(request.headers.get('x-create-key')), env.CREATE_KEY);
+    const url = new URL(request.url), { pathname } = url, method = request.method;
+    const directory = env.DIRECTORY.get(env.DIRECTORY.idFromName('main'));
+    const token = readCookie(request, cookieName(url));
 
-    if (pathname === '/api/boards' && request.method === 'POST') {
-      if (!(await allowed())) return json({ error: 'key' }, 401);
-      const body = await request.json().catch(() => ({}));
-      const id = newBoardId(), title = cleanName(body?.title, 'Untitled board');
-      await env.BOARD.get(env.BOARD.idFromName(id)).create(id, title);
-      return json({ id, title }, 201);
+    // Other websites must not act for a signed-in visitor.
+    const origin = request.headers.get('origin'), upgrade = request.headers.get('upgrade') === 'websocket';
+    if ((method !== 'GET' || upgrade) && origin && origin !== url.origin) return json({ error: 'Wrong origin.' }, 403);
+
+    if (pathname.startsWith('/api/google/')) return google(request, env, { url, token, directory, sessionCookie });
+
+    const m = pathname.match(/^\/api\/boards\/([^/]+)\/(ws|files\/([^/]+))$/);
+    if (!m) { // accounts, teams and sharing
+      if (Number(request.headers.get('content-length')) > 20_000) return json({ error: 'Too big.' }, 413);
+      const headers = new Headers({ 'x-wb-session': token, 'cf-connecting-ip': request.headers.get('cf-connecting-ip') ?? '' });
+      const res = await directory.fetch(new Request(request.url, { method, headers, body: method === 'GET' || method === 'DELETE' ? undefined : await request.text() }));
+      const out = new Response(res.body, res), session = out.headers.get('x-wb-set-session');
+      out.headers.delete('x-wb-set-session'); out.headers.set('cache-control', 'no-store');
+      if (session !== null) out.headers.append('set-cookie', sessionCookie(url, session));
+      return out;
     }
 
-    const m = pathname.match(/^\/api\/boards\/([^/]+)(?:\/(ws|files\/([^/]+)))?$/);
-    if (!m || !BOARD_ID.test(m[1])) return json({ error: 'not found' }, 404);
-    const [, id, rest, file] = m, board = env.BOARD.get(env.BOARD.idFromName(id));
+    // Everything below touches a board's contents, so check access first.
+    const [, id, rest, file] = m;
+    if (!BOARD_ID.test(id)) return json({ error: 'not found' }, 404);
+    const board = env.BOARD.get(env.BOARD.idFromName(id));
+    const who = await directory.access(token, id, rest === 'ws');
+    let role = who.role ?? 'none';
+    if (!who.known) { // made before accounts existed: anyone with the link may edit
+      if (!(await board.oldTitle())) return upgrade ? refuse(4404, 'no such board') : json({ error: 'not found' }, 404);
+      role = 'edit';
+    }
 
     if (rest === 'ws') {
-      if (request.headers.get('upgrade') !== 'websocket') return json({ error: 'expected websocket' }, 426);
-      return board.fetch(request);
+      if (!upgrade) return json({ error: 'expected websocket' }, 426);
+      if (role === 'none') return refuse(4403, who.user ? 'denied' : 'signin');
+      const headers = new Headers(request.headers);
+      headers.delete('cookie');
+      headers.set('x-wb-visitor', encodeURIComponent(JSON.stringify({ role, user: who.user?.id ?? null, name: who.user?.name ?? null }))); // replaces anything the visitor sent
+      return board.fetch(new Request(request, { headers }));
     }
-    if (file) {
-      if (!FILE_ID.test(file)) return json({ error: 'not found' }, 404);
-      if (request.method === 'GET') {
-        const stored = await env.FILES?.get(`${id}/${file}`); // straight from R2, without waking the board
-        if (stored) return imageResponse(stored.body, stored.httpMetadata?.contentType);
-        const kept = await board.readFile(file);
-        return kept ? imageResponse(kept.data, kept.type) : json({ error: 'not found' }, 404);
-      }
-      if (request.method === 'PUT') {
-        const type = request.headers.get('content-type');
-        if (!IMAGE_TYPES.has(type)) return json({ error: 'not an image' }, 415);
-        if (Number(request.headers.get('content-length')) > MAX_FILE) return json({ error: 'too big' }, 413);
-        const room = await board.canStore(file);
-        if (room !== 'ok') return room === 'have' ? json({ ok: true }) : json({ error: room }, room === 'full' ? 507 : 404);
-        const data = await request.arrayBuffer();
-        if (!data.byteLength || data.byteLength > MAX_FILE) return json({ error: 'too big' }, 413);
-        if (env.FILES) await env.FILES.put(`${id}/${file}`, data, { httpMetadata: { contentType: type } });
-        await board.storeFile(file, type, data.byteLength, env.FILES ? null : data);
-        return json({ ok: true }, 201);
-      }
-      return json({ error: 'not allowed' }, 405);
+    if (!FILE_ID.test(file) || role === 'none') return json({ error: 'not found' }, 404);
+    if (method === 'GET') {
+      const stored = await env.FILES?.get(`${id}/${file}`); // straight from R2, without waking the board
+      if (stored) return imageResponse(stored.body, stored.httpMetadata?.contentType);
+      const kept = await board.readFile(file);
+      return kept ? imageResponse(kept.data, kept.type) : json({ error: 'not found' }, 404);
     }
-    if (request.method === 'DELETE' && !rest) {
-      if (!(await allowed())) return json({ error: 'key' }, 401);
-      await board.destroy();
-      return json({ ok: true });
-    }
-    return json({ error: 'not found' }, 404);
+    if (method !== 'PUT') return json({ error: 'not allowed' }, 405);
+    if (role === 'view') return json({ error: 'view only' }, 403);
+    const type = request.headers.get('content-type');
+    if (!IMAGE_TYPES.has(type)) return json({ error: 'not an image' }, 415);
+    if (Number(request.headers.get('content-length')) > MAX_FILE) return json({ error: 'too big' }, 413);
+    const room = await board.canStore(file);
+    if (room !== 'ok') return room === 'have' ? json({ ok: true }) : json({ error: room }, room === 'full' ? 507 : 404);
+    const data = await request.arrayBuffer();
+    if (!data.byteLength || data.byteLength > MAX_FILE) return json({ error: 'too big' }, 413);
+    if (env.FILES) await env.FILES.put(`${id}/${file}`, data, { httpMetadata: { contentType: type } });
+    await board.storeFile(file, type, data.byteLength, env.FILES ? null : data);
+    return json({ ok: true }, 201);
   },
 };
 
@@ -116,6 +130,31 @@ export class Board extends DurableObject {
       CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;`);
     this.setMeta('id', id);
     this.setMeta('title', title);
+  }
+
+  oldTitle() { return this.exists() ? this.getMeta('title') : null; }
+  rename(title) { if (this.exists()) { this.setMeta('title', title); this.send({ t: 'title', title }); } }
+  directory() { return this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')); }
+
+  /** Sharing changed: apply it to people already here. */
+  async recheck(dropUser) {
+    const open = this.ctx.getWebSockets().map((ws) => [ws, ws.deserializeAttachment()]);
+    if (!open.length) return;
+    const roles = await this.directory().rolesFor(this.getMeta('id'), open.map(([, me]) => me.user));
+    open.forEach(([ws, me], i) => {
+      if (roles[i] === 'none' || (dropUser && me.user === dropUser)) return ws.close(4403, me.user && roles[i] === 'none' ? 'denied' : 'signin');
+      if (roles[i] === me.role) return;
+      ws.serializeAttachment({ ...me, role: roles[i] });
+      try { ws.send(JSON.stringify({ t: 'role', role: roles[i] })); } catch { /* already closing */ }
+    });
+  }
+
+  /** Keeps "last edited" roughly right without a request for every change. */
+  noteEdit(title) {
+    const now = Date.now();
+    if (!title && now - (this.noted ?? 0) < 60_000) return;
+    this.noted = now;
+    this.ctx.waitUntil(this.directory().touched(this.getMeta('id'), title).catch(() => {}));
   }
 
   getMeta(k) { return this.all('SELECT v FROM meta WHERE k = ?', k)[0]?.v; }
@@ -159,7 +198,8 @@ export class Board extends DurableObject {
   }
 
   // ---- live editing ----
-  async fetch() {
+  async fetch(request) {
+    const visitor = JSON.parse(decodeURIComponent(request.headers.get('x-wb-visitor')));
     const [client, server] = Object.values(new WebSocketPair());
     const refuse = !this.exists() ? [4404, 'no such board']
       : this.ctx.getWebSockets().length >= MAX_PEOPLE ? [4429, 'board is full'] : null;
@@ -167,6 +207,7 @@ export class Board extends DurableObject {
     else {
       if (!this.ctx.getWebSockets().length) await this.tidy();
       this.ctx.acceptWebSocket(server);
+      server.serializeAttachment(visitor);
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -177,37 +218,40 @@ export class Board extends DurableObject {
     try { msg = JSON.parse(raw); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
     const me = ws.deserializeAttachment();
-    if (!me && msg.t !== 'hello') return;
+    if (!me || (!me.id && msg.t !== 'hello')) return;
+    const canEdit = me.role === 'edit' || me.role === 'manage';
 
     switch (msg.t) {
-      case 'hello': return me ? undefined : this.hello(ws, msg);
-      case 'save': return this.save(ws, me, msg);
+      case 'hello': return me.id ? undefined : this.hello(ws, me, msg);
+      case 'save': return canEdit ? this.save(ws, me, msg) : ws.send(JSON.stringify({ t: 'role', role: 'view' }));
       case 'live': { // cursors and unfinished drags: passed on, never stored
         const out = { t: 'live', by: me.id };
         const c = msg.c;
         if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1])) out.c = [c[0], c[1], c[2] === 'laser' ? 'laser' : 'pointer', c[3] === 'down' ? 'down' : 'up'];
-        if (Array.isArray(msg.els)) out.els = msg.els.filter(accepts);
+        if (canEdit && Array.isArray(msg.els)) out.els = msg.els.filter(accepts);
         return this.send(out, ws);
       }
       case 'name':
+        if (me.user) return; // account names are changed under Your account
         me.name = cleanName(msg.name, 'Guest', 40);
         ws.serializeAttachment(me);
-        return this.send({ t: 'join', peer: me }, ws);
+        return this.send({ t: 'join', peer: shown(me) }, ws);
       case 'title': {
+        if (!canEdit) return;
         const title = cleanName(msg.title, 'Untitled board');
-        this.setMeta('title', title);
+        this.setMeta('title', title); this.noteEdit(title);
         return this.send({ t: 'title', title }, ws);
       }
     }
   }
 
-  hello(ws, msg) {
-    const me = { id: crypto.randomUUID().slice(0, 8), name: cleanName(msg.name, 'Guest', 40) };
-    const peers = this.ctx.getWebSockets().map((s) => s.deserializeAttachment()).filter(Boolean);
+  hello(ws, visitor, msg) {
+    const me = { ...visitor, id: crypto.randomUUID().slice(0, 8), name: visitor.name ?? cleanName(msg.name, 'Guest', 40) };
+    const peers = this.ctx.getWebSockets().map((s) => s.deserializeAttachment()).filter((p) => p?.id).map(shown);
     ws.serializeAttachment(me);
     const els = this.all('SELECT data FROM elements').map((r) => r.data);
-    ws.send(`{"t":"init","me":${JSON.stringify(me)},"title":${JSON.stringify(this.getMeta('title'))},"peers":${JSON.stringify(peers)},"els":[${els.join(',')}]}`);
-    this.send({ t: 'join', peer: me }, ws);
+    ws.send(`{"t":"init","role":"${me.role}","me":${JSON.stringify(shown(me))},"title":${JSON.stringify(this.getMeta('title'))},"peers":${JSON.stringify(peers)},"els":[${els.join(',')}]}`);
+    this.send({ t: 'join', peer: shown(me) }, ws);
   }
 
   save(ws, me, msg) {
@@ -233,20 +277,21 @@ export class Board extends DurableObject {
       }
     });
     ws.send(JSON.stringify({ t: 'ack', n: msg.n, newer, refused }));
+    if (kept.length) this.noteEdit();
     if (kept.length) this.send({ t: 'saved', by: me.id, els: kept }, ws);
   }
 
   send(msg, except) {
     const data = JSON.stringify(msg);
     for (const s of this.ctx.getWebSockets()) {
-      if (s === except || !s.deserializeAttachment()) continue;
+      if (s === except || !s.deserializeAttachment()?.id) continue;
       try { s.send(data); } catch { /* already closing */ }
     }
   }
 
   gone(ws) {
     const me = ws.deserializeAttachment();
-    if (me) this.send({ t: 'leave', id: me.id }, ws);
+    if (me?.id) this.send({ t: 'leave', id: me.id }, ws);
   }
   webSocketClose(ws) { this.gone(ws); }
   webSocketError(ws) { this.gone(ws); }

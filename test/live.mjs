@@ -1,7 +1,8 @@
-// Drives real browsers on one board. Needs `npm run dev` running.
+// Drives real browsers: signing up, inviting, and editing one board together.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-const base = process.env.URL || 'http://localhost:8787';
+import { serve } from './server.mjs';
+const { base, stop } = await serve(8792);
 const browser = await chromium.launch({ executablePath: process.env.CHROME });
 const errors = [];
 const person = async (name, opts = {}) => {
@@ -20,9 +21,15 @@ const same = async () => (await doc(a)) === (await doc(b)) && !(await a.evaluate
 const drag = async (p, x1, y1, x2, y2, steps = 8) => { await p.mouse.move(x1, y1); await p.mouse.down(); await p.mouse.move(x2, y2, { steps }); await p.mouse.up(); await p.waitForTimeout(80); };
 
 const a = await person('Ana'), b = await person('Ben');
-await a.goto(base); await a.click('text=New board'); await a.waitForURL(/\/b\//);
+const fillIn = async (p, v) => { for (const [k, x] of Object.entries(v)) await p.fill(`#${k}`, x); };
+await a.goto(base); await a.waitForSelector('text=Set up your whiteboard');
+await fillIn(a, { name: 'Ana', email: 'ana@example.com', password: 'correct horse battery' }); await a.click('text=Create account'); await a.waitForURL(/\/t\//);
+await a.click('text=Members'); await a.click('text=Invite people'); await a.click('text=Make invite link');
+const invite = await a.inputValue('.copy input'); await a.click('[aria-label=Close]'); await a.waitForSelector('text=Open invite links');
+await b.goto(invite); await fillIn(b, { name: 'Ben', email: 'ben@example.com', password: 'another long password' }); await b.click('text=Create account and join'); await b.waitForURL(/\/t\//); console.log('ok   sign up and join by invite');
+await a.click('nav >> text=All boards'); await a.click('text="New board"'); await a.waitForURL(/\/b\//);
 await until('board opens', () => live(a));
-await b.goto(a.url()); await until('second person joins', () => live(b));
+await b.goto(base); await b.click('text=Untitled board'); await until('second person joins', () => live(b));
 await until('both see each other', async () => (await a.evaluate(() => window.board.sync.peers.size)) === 1);
 
 await a.keyboard.press('n'); await a.mouse.click(400, 350); await a.waitForTimeout(150); await a.keyboard.type('Interview five customers');
@@ -76,20 +83,23 @@ await a.fill('#board-name', 'Launch plan'); await a.press('#board-name', 'Enter'
 await until('name syncs', () => b.evaluate(() => document.title.startsWith('Launch plan')));
 await b.waitForTimeout(300); await b.screenshot({ path: 'test/shots/board.png' });
 const image = (await all(a)).find((e) => e.type === 'image').fileId, api = `${base}/api/boards/${a.url().split('/').pop()}`;
+await a.click('text="Share"'); await a.selectOption('[aria-label="Link access"]', 'edit'); await a.waitForSelector('text=Anyone with this link can edit'); await a.click('[aria-label=Close]');
 const phone = await person('Cy', { viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
 await phone.goto(a.url()); await until('opens on a phone', () => live(phone)); await until('picture loads on a phone', () => phone.evaluate(() => Object.keys(window.board.api.getFiles()).length === 1)); await phone.waitForTimeout(500);
 const had = (await all(phone)).length; await phone.tap('[aria-label^="Pink"]'); await phone.touchscreen.tap(190, 560); await until('sticky note by touch', async () => (await all(phone)).length > had); await phone.screenshot({ path: 'test/shots/phone.png' });
 
-// Things the server must refuse
-assert.equal((await fetch(`${api}/files/abcdefghij`, { method: 'PUT', headers: { 'content-type': 'text/html' }, body: '<script>' })).status, 415);
-assert.equal((await fetch(`${base}/api/boards/${'x'.repeat(22)}/files/abcdefghij`, { method: 'PUT', headers: { 'content-type': 'image/png' }, body: 'x' })).status, 404);
-assert.equal((await fetch(`${api}/files/${image}`)).status, 200);
-await a.evaluate(() => window.board.sync.post({ t: 'save', n: 999, els: [{ id: 'bad', type: 'iframe', x: 0, y: 0, width: 9, height: 9, version: 1, versionNonce: 1 }] }));
-await a.waitForTimeout(200); assert.ok(!(await all(b)).some((e) => e.id === 'bad')); console.log('ok   refuses HTML and unknown boards');
+await a.click('text="Share"'); await a.selectOption('[aria-label="Link access"]', 'view'); await until('guest drops to view only', () => phone.evaluate(() => window.board.api.getAppState().viewModeEnabled));
+await a.selectOption('[aria-label="Link access"]', 'none'); await phone.waitForSelector('text=Sign in to open this board'); console.log('ok   guest is cut off when link sharing ends');
+await a.selectOption('[aria-label="Team access"]', 'none'); await b.waitForSelector('text=You do not have access'); await a.selectOption('[aria-label="Team access"]', 'edit'); await a.click('[aria-label=Close]'); console.log('ok   private board closes for a teammate');
 
+await a.evaluate(() => window.board.sync.post({ t: 'save', n: 999, els: [{ id: 'bad', type: 'iframe', x: 0, y: 0, width: 9, height: 9, version: 1, versionNonce: 1 }] }));
+await b.reload(); await until('teammate is let back in', () => live(b)); assert.ok(!(await all(b)).some((e) => e.id === 'bad')); console.log('ok   refuses raw HTML');
 const lost = await person('Dee'); await lost.goto(`${base}/b/${'x'.repeat(22)}`); await lost.waitForSelector('text=does not exist'); console.log('ok   unknown board');
-await phone.close(); await a.goto(base); await a.click('text=Remove'); await a.click('text=Delete for everyone');
-await b.waitForSelector('text=does not exist'); assert.equal((await fetch(`${api}/files/${image}`)).status, 404); console.log('ok   delete removes the board and its images');
+
+await a.goto(base); await a.click('[aria-label^="Star Launch"]'); await a.click('nav >> text=Starred'); await a.waitForSelector('text=Launch plan'); await a.click('[aria-label^="More for"]'); await a.click('text=Move to trash');
+await b.waitForSelector('text=You do not have access'); await a.click('nav >> text=Trash'); await a.click('[aria-label^="More for"]'); await a.click('text=Restore'); await a.waitForSelector('text=The trash is empty'); console.log('ok   star, trash and restore');
+await b.goto(`${base}/account`); await b.click('text=Sign out'); await b.waitForURL(/signin/); await fillIn(b, { email: 'ben@example.com', password: 'wrong password here' }); await b.click('button:text("Sign in")'); await b.waitForSelector('text=do not match');
+await b.fill('#password', 'another long password'); await b.click('button:text("Sign in")'); await b.waitForSelector('text=Launch plan'); console.log('ok   sign out and back in');
 await browser.close();
-assert.deepEqual(errors, []);
-console.log('all good');
+assert.deepEqual(errors.filter((e) => !/40[134] \(/.test(e)), []); // refusals above are expected
+console.log('all good'); stop(); process.exit();
