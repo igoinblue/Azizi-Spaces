@@ -17,6 +17,7 @@ export async function api(method, path, body) {
  */
 export async function stretch(email, password) {
   const enc = new TextEncoder();
+  // The word below is part of every stored password. It is not branding: changing it locks everyone out.
   const base = await crypto.subtle.importKey('raw', enc.encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(`whiteboard:${email.trim().toLowerCase()}`), iterations: 600_000 }, base, 256);
   return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');

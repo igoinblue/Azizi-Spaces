@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api, stretch } from './api.js';
-import { CopyLink, Mark, useAction } from './kit.jsx';
+import { brand } from './brand.js';
+import { CopyLink, Brand, useAction } from './kit.jsx';
 import { toast } from './ui.js';
 
-const Page = ({ title, children }) => <main className="door"><a className="brand" href="/"><Mark />Whiteboard</a><h1>{title}</h1>{children}</main>;
+const Page = ({ title, children }) => <main className="door"><Brand /><h1>{title}</h1>{children}</main>;
 const Field = ({ label, hint, ...p }) => <label className="field"><span>{label}</span><input required {...p} />{hint && <small>{hint}</small>}</label>;
 const Err = ({ children }) => (children ? <p className="err" role="alert">{children}</p> : null);
 const val = (e, k) => e.currentTarget.elements[k].value;
@@ -19,7 +20,7 @@ export function SignIn({ home, board }) {
   const { busy, error, run } = useAction(), problem = new URLSearchParams(location.search).get('problem'), [forgot, setForgot] = useState(false);
   const submit = (e) => { e.preventDefault(); const email = val(e, 'email'), pass = val(e, 'password'); run(async () => { await api('POST', 'signin', { email, key: await stretch(email, pass) }); location.href = board ? `/b/${board}` : '/'; }); };
   return (
-    <Page title="Sign in">
+    <Page title={`Sign in to ${brand.name}`}>
       <Err>{problem}</Err><Google home={home} board={board} />
       <form onSubmit={submit}>
         <Field label="Email" id="email" type="email" autoComplete="username" autoFocus />
@@ -50,7 +51,7 @@ function SignUpForm({ invite, button, home }) {
 export function SignUp({ home }) {
   if (home.signup !== 'open') return <Page title="You need an invite"><p>Ask someone who already uses this site for an invite link. Already have an account? <a href="/signin">Sign in</a></p></Page>;
   return (
-    <Page title={home.first ? 'Set up your whiteboard' : 'Create an account'}>
+    <Page title={home.first ? `Set up ${brand.name}` : 'Create an account'}>
       {home.first && <p>This is the first account, so it will run the site: it can make password reset links for other people.</p>}
       <SignUpForm home={home} button="Create account" />
       {!home.first && <p className="aside">Already have an account? <a href="/signin">Sign in</a></p>}
@@ -67,7 +68,7 @@ export function Invite({ token, home }) {
   const signIn = (e) => { e.preventDefault(); const email = val(e, 'email'), pass = val(e, 'password'); run(async () => { await api('POST', 'signin', { email, key: await stretch(email, pass) }); const { team } = await api('POST', `invites/${token}`, {}); location.href = `/t/${team}`; }); };
   return (
     <Page title={`Join ${inv.name}`}>
-      <p>{inv.by ? `${inv.by} invited you to work on boards together.` : 'You are invited to work on boards together.'}</p>
+      <p>{inv.by ? `${inv.by} invited you` : 'You are invited'} to work on boards together in {brand.name}.</p>
       {home.me ? (inv.joined ? <p>You are already in this team. <a href={`/t/${inv.team}`}>Open it</a></p>
         : <><Err>{error}</Err><button className="primary big" disabled={busy} onClick={accept}>Join as {home.me.name}</button></>)
         : mode === 'new' ? <><SignUpForm home={home} invite={token} button="Create account and join" /><p className="aside">Already have an account? <button className="link" onClick={() => setMode('old')}>Sign in and join</button></p></>
@@ -96,7 +97,7 @@ export function Account({ home }) {
   const savePass = (e) => { e.preventDefault(); const f = e.currentTarget, now = me.pass ? val(e, 'current') : '', next = val(e, 'next'); pass.run(async () => { long(next); await api('PATCH', 'me', { ...(me.pass ? { current: await stretch(me.email, now) } : {}), key: await stretch(me.email, next) }); f.reset(); toast('Password saved. Other devices are signed out.'); }); };
   const makeReset = (e) => { e.preventDefault(); const v = val(e, 'who'); reset.run(async () => { const r = await api('POST', 'reset-links', { email: v }); setLink({ name: r.name, url: `${location.origin}/reset/${r.token}` }); }); };
   return (
-    <main className="door wide"><a className="brand" href="/"><Mark />Whiteboard</a><h1>Your account</h1><p>{me.email}</p>
+    <main className="door wide"><Brand /><h1>Your account</h1><p>{me.email}</p>
       <section><h2>Name</h2><form onSubmit={saveName}><Field label="Shown to people you work with" id="name" defaultValue={me.name} maxLength={40} /><Err>{name.error}</Err><button className="primary">Save name</button></form></section>
       {home.google && <section><h2>Google</h2>{me.google ? <p>You can sign in with Google.</p> : <a className="google" href="/api/google/start">Connect Google</a>}</section>}
       <section><h2>{me.pass ? 'Change password' : 'Add a password'}</h2><form onSubmit={savePass}><input type="hidden" autoComplete="username" value={me.email} readOnly />

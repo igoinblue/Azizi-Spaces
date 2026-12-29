@@ -22,7 +22,7 @@ const drag = async (p, x1, y1, x2, y2, steps = 8) => { await p.mouse.move(x1, y1
 
 const a = await person('Ana'), b = await person('Ben');
 const fillIn = async (p, v) => { for (const [k, x] of Object.entries(v)) await p.fill(`#${k}`, x); };
-await a.goto(base); await a.waitForSelector('text=Set up your whiteboard');
+await a.goto(base); await a.waitForSelector('text=Set up Azizi Spaces');
 await fillIn(a, { name: 'Ana', email: 'ana@example.com', password: 'correct horse battery' }); await a.click('text=Create account'); await a.waitForURL(/\/t\//);
 await a.click('text=Members'); await a.click('text=Invite people'); await a.click('text=Make invite link');
 const invite = await a.inputValue('.copy input'); await a.click('[aria-label=Close]'); await a.waitForSelector('text=Open invite links');

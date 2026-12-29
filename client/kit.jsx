@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { brand } from './brand.js';
 import { toast } from './ui.js';
 
 export function Dialog({ title, onClose, children, wide }) {
@@ -31,7 +32,7 @@ export function CopyLink({ url, done = 'Link copied.' }) {
   return <div className="copy"><input readOnly value={url} aria-label="Link" onFocus={(e) => e.target.select()} /><button className="primary" onClick={() => copy(url, done)}>Copy link</button></div>;
 }
 
-export const Mark = () => <span className="mark" aria-hidden="true" />;
+export const Brand = () => <a className="brand" href="/"><img src="/logo.svg" alt="" />{brand.name}</a>;
 export const Avatar = ({ name }) => { let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)) % 360; return <span className="avatar" style={{ background: `hsl(${h} 55% 82%)` }} aria-hidden="true">{[...name][0]?.toUpperCase()}</span>; };
 
 export function when(t) {

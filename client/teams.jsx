@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
-import { Avatar, CopyLink, Dialog, Mark, useAction, when } from './kit.jsx';
+import { Avatar, Brand, CopyLink, Dialog, useAction, when } from './kit.jsx';
 import { ask, prefs, toast } from './ui.js';
 
 const VIEWS = [['all', 'All boards'], ['recent', 'Recent'], ['starred', 'Starred'], ['trash', 'Trash']];
@@ -42,7 +42,7 @@ export function Teams({ home, teamId, view }) {
   return (
     <div className="shell">
       <nav className="side" aria-label="Team">
-        <a className="brand" href="/"><Mark />Whiteboard</a>
+        <Brand />
         <label className="switch"><span>Team</span><select id="team" value={teamId} onChange={(e) => { if (e.target.value === '+') newTeam(); else location.href = `/t/${e.target.value}`; }}>
           {home.teams.map((t) => <option key={t.id} value={t.id}>{t.id === teamId && team ? team.name : t.name}</option>)}<option value="+">New team…</option></select></label>
         <div className="links">{VIEWS.map(([v, l]) => <a key={v} href={`/t/${teamId}${v === 'all' ? '' : `/${v}`}`} aria-current={view === v ? 'page' : undefined}>{l}</a>)}<a href={`/t/${teamId}/members`} aria-current={view === 'members' ? 'page' : undefined}>Members</a></div>

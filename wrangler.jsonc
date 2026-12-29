@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "whiteboard",
+  "name": "azizi-spaces",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   // Pages, scripts and fonts are static files, which Cloudflare serves free and
@@ -19,5 +19,5 @@
 
   // Images are kept with their board until you turn this on. R2 is about ten
   // times cheaper for lots of images. See "Lots of images" in README.md.
-  // , "r2_buckets": [{ "binding": "FILES", "bucket_name": "whiteboard-files" }]
+  // , "r2_buckets": [{ "binding": "FILES", "bucket_name": "azizi-spaces-files" }]
 }

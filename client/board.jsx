@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Excalidraw, MainMenu, Footer, convertToExcalidrawElements, CaptureUpdateAction, FONT_FAMILY } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { Sync } from './sync.js';
+import { brand } from './brand.js';
+import { Brand } from './kit.jsx';
 import { Share } from './share.jsx';
 import { ask, prefs } from './ui.js';
 
@@ -52,7 +54,7 @@ function Board({ id, home }) {
     if (!api || started.current) return;
     started.current = true; window.board = { sync, api }; sync.start(api);
   }, [api, sync]);
-  useEffect(() => { if (state.title) { document.title = `${state.title} · Whiteboard`; } }, [state.title]);
+  useEffect(() => { if (state.title) { document.title = `${state.title} · ${brand.name}`; } }, [state.title]);
 
   const pick = (color) => {
     setNote(color);
@@ -93,16 +95,17 @@ function Board({ id, home }) {
     denied: ['You do not have access', `Ask the board’s owner to share it with you. You are signed in as ${me?.email}.`],
     signin: ['Sign in to open this board', 'It is shared only with certain people.'],
   }[state.status];
-  if (end) return <div className="gone"><h1>{end[0]}</h1><p>{end[1]}</p>{state.status === 'signin' ? <a href={`/signin?board=${id}`}>Sign in</a> : <a href="/">Go to your boards</a>}</div>;
+  if (end) return <div className="gone"><Brand /><h1>{end[0]}</h1><p>{end[1]}</p>{state.status === 'signin' ? <a href={`/signin?board=${id}`}>Sign in</a> : <a href="/">Go to your boards</a>}</div>;
   return (
     <div className="canvas">
       <Excalidraw excalidrawAPI={setApi} initialData={START} isCollaborating={state.people > 1} viewModeEnabled={state.status === 'connecting' || viewing}
-        handleKeyboardGlobally autoFocus aiEnabled={false} name={state.title || 'Board'}
+        handleKeyboardGlobally autoFocus aiEnabled={false} name={`${state.title || 'Board'} - ${brand.name}`}
         UIOptions={{ canvasActions: { loadScene: true, saveToActiveFile: false } }}
         onChange={(_, app) => { sync.changed(); if (note && app.activeTool.type !== 'custom') setNote(null); }}
         onPointerUpdate={(p) => sync.pointer(p)} onPointerDown={place}
         renderTopRightUI={() => (phone ? null :
           <div className="top">
+            <a className="logo" href="/" aria-label={brand.name} title={brand.name}><img src="/logo.svg" alt="" /></a>
             <span className={`state${state.status === 'offline' ? ' bad' : ''}`} role="status">{viewing && state.status === 'live' ? 'View only' : words}</span>
             <Title fixed={viewing} title={state.title} onRename={(t) => sync.setTitle(t)} />
             <button className="share" onClick={share}>Share</button>

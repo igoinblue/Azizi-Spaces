@@ -1,4 +1,4 @@
-# Whiteboard
+# Azizi Spaces
 
 A shared online whiteboard built on [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT license), made to cost as little as possible to host.
 
@@ -14,9 +14,13 @@ npx wrangler login
 npm run deploy
 ```
 
-The last command prints your address, such as `https://whiteboard.<your-subdomain>.workers.dev`. Change `name` in `wrangler.jsonc` first if you want a different one.
+The last command prints your address, such as `https://azizi-spaces.<your-subdomain>.workers.dev`. That name is `name` in `wrangler.jsonc`. Settle it before the first deploy: changing it later makes a new, empty site.
 
 **Open that address right away and create your account.** The first account runs the site. After that, new people need an invite link from a team admin. To let anyone sign up, set `SIGNUP` to `open` in `wrangler.jsonc` and deploy again.
+
+## Name, logo and colors
+
+The name and colors are in `client/brand.js`. The logo and tab icon are `client/public/logo.svg`. Change them and deploy again.
 
 ## Teams and sharing
 
@@ -52,7 +56,7 @@ Pictures are shrunk before upload: at most 1440 px on the long side, saved as We
 At first, images are kept with their board, inside the 5 GB that is free. That is about 25,000 pictures at 200 KB each. For more, switch to Cloudflare R2, which is about ten times cheaper per GB. It asks for a payment method, even for its free 10 GB.
 
 1. Turn on R2 in the Cloudflare dashboard.
-2. Run `npx wrangler r2 bucket create whiteboard-files`.
+2. Run `npx wrangler r2 bucket create azizi-spaces-files`.
 3. In `wrangler.jsonc`, uncomment the `r2_buckets` line.
 4. Run `npm run deploy`.
 
