@@ -8,6 +8,9 @@ const LIMITS = { teamsPerPerson: 50, boardsPerTeam: 2000, membersPerTeam: 500 };
 const MAIL = { address: 5, network: 20, invites: 100, all: 1000, atOnce: 20 };
 const ID = /^[A-Za-z0-9]{22}$/;
 const ROLES = ['member', 'manager', 'admin'];
+// Someone's role in a team ("m" is their row in members). Once a team is the organization, the role they have there counts in
+// every team. The role kept with each team is left alone, so it counts again if the organization is turned off.
+const ROLE = "COALESCE((SELECT o.role FROM members o WHERE o.user = m.user AND o.team = (SELECT v FROM site WHERE k = 'org')), m.role)";
 const RANK = { none: 0, view: 1, edit: 2, manage: 3 };
 export const best = (...roles) => roles.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'none');
 
@@ -54,7 +57,8 @@ export class Directory extends DurableObject {
       CREATE TABLE IF NOT EXISTS visits (user TEXT, board TEXT, at INTEGER, star INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, board)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS confirms (hash TEXT PRIMARY KEY, email TEXT NOT NULL, user TEXT, invite TEXT, expires INTEGER) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS mailed (n INTEGER PRIMARY KEY, who TEXT NOT NULL, at INTEGER);
-      CREATE TABLE IF NOT EXISTS originals (board TEXT PRIMARY KEY, bytes INTEGER NOT NULL) WITHOUT ROWID;`);
+      CREATE TABLE IF NOT EXISTS originals (board TEXT PRIMARY KEY, bytes INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS site (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;`);
     // Added after the first release. "verified": we know the address is theirs.
     const has = (table, column) => this.all(`PRAGMA table_info(${table})`).some((c) => c.name === column);
     if (!has('users', 'verified')) { this.run('ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0'); this.run('UPDATE users SET verified = 1 WHERE pass IS NULL'); } // no password: made by Google sign-in
@@ -158,11 +162,13 @@ export class Directory extends DurableObject {
         if (!a) { if (!this.mayAddTeams(me)) stop(403, 'Only team admins and managers can add teams.'); return this.createTeam(me, body); }
         if (b === 'invites') return body.emails === undefined ? this.makeInvite(a, me, body) : this.mailInvites(a, me, body, ctx.url);
         if (b === 'boards') return this.createBoard(a, me, body);
+        if (b === 'people') return this.addPerson(a, me, body);
+        if (b === 'organization') return this.setOrg(a, me, body);
         break;
       case 'GET teams': return a ? this.showTeam(a, me) : this.allTeams(me);
       case 'PATCH teams':
         if (b === 'members' && c) return this.setMember(a, c, me, body);
-        if (!me.owner) this.admin(a, me);
+        if (!me.owner && !(this.org() && a !== this.org() && this.member(a, me) === 'manager')) this.admin(a, me); // with an organization, managers look after the other teams
         this.run('UPDATE teams SET name = ? WHERE id = ?', text(body.name, 'a team name', 60), a); return;
       case 'DELETE teams':
         if (b === 'members' && c) return this.removeMember(a, c, me);
@@ -180,9 +186,11 @@ export class Directory extends DurableObject {
   // ---------- accounts ----------
   home(me) {
     const open = this.env.SIGNUP === 'open', first = !this.one('SELECT 1 FROM users LIMIT 1');
+    const org = this.org();
     return {
+      org: org && me && this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', org, me.id) ? { id: org, name: this.one('SELECT name FROM teams WHERE id = ?', org).name } : undefined,
       me: me && { ...me, owner: !!me.owner, google: !!me.google, pass: !!me.pass, verified: !!me.verified, addTeams: this.mayAddTeams(me) }, mail: mailReady(this.env), mailProblem: me?.owner ? this.ctx.storage.kv.get('mailProblem') : undefined, google: !!(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET), signup: open || first ? 'open' : 'invite', first,
-      teams: me ? this.all('SELECT t.id, t.name, m.role FROM members m JOIN teams t ON t.id = m.team WHERE m.user = ? ORDER BY t.name COLLATE NOCASE', me.id) : [],
+      teams: me ? this.all(`SELECT t.id, t.name, ${ROLE} AS role FROM members m JOIN teams t ON t.id = m.team WHERE m.user = ? ORDER BY t.id = ? DESC, t.name COLLATE NOCASE`, me.id, org ?? '') : [],
     };
   }
   async newSession(user) {
@@ -362,7 +370,35 @@ export class Directory extends DurableObject {
   }
 
   // ---------- teams ----------
-  member(team, me) { return this.one('SELECT role FROM members WHERE team = ? AND user = ?', String(team), me.id)?.role ?? stop(404, 'You are not in that team.'); }
+  /** The team that is the organization, if the person who runs the site has chosen one. */
+  org() { return this.one("SELECT v FROM site WHERE k = 'org'")?.v; }
+  roleIn(team, user) { return this.one(`SELECT ${ROLE} AS role FROM members m WHERE m.team = ? AND m.user = ?`, String(team), user)?.role; }
+  /** Asked first without "go", to see what would change. */
+  setOrg(team, me, body) {
+    if (!me.owner) stop(403, 'Only the person who runs this site can do that.');
+    if (!this.one('SELECT 1 FROM teams WHERE id = ?', team)) stop(404, 'That team no longer exists.');
+    if (body.off) { if (this.org() === team) this.run("DELETE FROM site WHERE k = 'org'"); return; }
+    if (!body.go) return {
+      changes: this.all(`SELECT u.name, t.name AS team, ${ROLE} AS "from", n.role AS "to" FROM members m JOIN members n ON n.user = m.user AND n.team = ?1 JOIN users u ON u.id = m.user JOIN teams t ON t.id = m.team WHERE m.team != ?1 AND ${ROLE} != n.role ORDER BY u.name COLLATE NOCASE, t.name COLLATE NOCASE`, team),
+      outside: this.outside(team),
+    };
+    this.tx(() => {
+      this.run("INSERT OR REPLACE INTO site (k, v) VALUES ('org', ?)", team);
+      this.run("UPDATE invites SET role = 'member' WHERE team != ?", team);
+    });
+  }
+  /** People who are in some team but not in this one. */
+  outside(team) { return this.all('SELECT u.id, u.name, u.email, GROUP_CONCAT(t.name, \', \') AS teams FROM users u JOIN members m ON m.user = u.id JOIN teams t ON t.id = m.team WHERE NOT EXISTS (SELECT 1 FROM members n WHERE n.user = u.id AND n.team = ?) GROUP BY u.id ORDER BY u.name COLLATE NOCASE', team); }
+  /** Puts someone from the organization in a team, or someone from a team in the organization, without an invite. */
+  async addPerson(team, me, body) {
+    const org = this.org(), user = String(body.user), role = team === org ? oneOf(body.role, ROLES) : 'member';
+    if (!org) stop(400, 'Choose which team is the organization first.');
+    if (team === org) { if (!me.owner) stop(403, 'Only the person who runs this site can do that.'); if (!this.one('SELECT 1 FROM members WHERE user = ?', user)) stop(404, 'They are not in any team.'); }
+    else { this.mayManage(team, me, 'member'); if (!this.roleIn(org, me.id) || !this.roleIn(org, user)) stop(404, 'They are not in the organization.'); }
+    this.join({ team, role }, user);
+    await this.recheck(this.visitedBy(user, team));
+  }
+  member(team, me) { return this.roleIn(team, me.id) ?? stop(404, 'You are not in that team.'); }
   admin(team, me) { if (this.member(team, me) !== 'admin') stop(403, 'Only team admins can do that.'); }
   /** Admins look after everyone. Managers look after plain members only, so they cannot raise anyone, themselves included, above that. */
   mayManage(team, me, role) {
@@ -371,7 +407,11 @@ export class Directory extends DurableObject {
     return mine;
   }
   /** The person who runs the site, and anyone who is an admin or manager of some team. */
-  mayAddTeams(me) { return !!me.owner || !!this.one("SELECT 1 FROM members WHERE user = ? AND role IN ('admin', 'manager') LIMIT 1", me.id); }
+  mayAddTeams(me) {
+    const org = this.org();
+    if (me.owner || org) return !!me.owner || ['admin', 'manager'].includes(this.roleIn(org, me.id));
+    return !!this.one("SELECT 1 FROM members WHERE user = ? AND role IN ('admin', 'manager') LIMIT 1", me.id);
+  }
   createTeam(me, body) {
     const runs = this.one('SELECT id FROM users WHERE owner = 1').id;
     if (me.id !== runs && this.all('SELECT 1 FROM members WHERE user = ?', me.id).length >= LIMITS.teamsPerPerson) stop(400, 'You are in too many teams to add another.');
@@ -381,21 +421,25 @@ export class Directory extends DurableObject {
     return { id };
   }
   showTeam(id, me) {
-    const role = this.member(id, me);
+    const role = this.member(id, me), org = this.org();
     const boards = this.all(`SELECT b.id, b.title, b.team_access, b.link_access, b.owner, b.created, b.updated, b.trashed, b.team, b.owner = ? AS mine, u.name AS ownerName, v.at AS opened, v.star AS star, p.role AS personal
       FROM boards b JOIN users u ON u.id = b.owner LEFT JOIN visits v ON v.board = b.id AND v.user = ? LEFT JOIN board_people p ON p.board = b.id AND p.user = ? WHERE b.team = ?`, me.id, me.id, me.id, id)
       .filter((b) => b.mine || (!b.trashed && (b.team_access !== 'none' || b.link_access !== 'none' || b.personal)))
       .filter((b) => b.mine || b.team_access !== 'none' || b.personal || b.opened) // a private board shared by link is not advertised
       .map((b) => ({ id: b.id, title: b.title, owner: b.ownerName, mine: !!b.mine, role: b.mine ? 'manage' : this.role(me.id, b), team: b.team_access, link: b.link_access, created: b.created, updated: b.updated, trashed: b.trashed, opened: b.opened, star: !!b.star }));
     return {
-      ...this.one('SELECT id, name FROM teams WHERE id = ?', id), role, boards,
-      members: this.all('SELECT u.id, u.name, u.email, u.owner AS runs, m.role, m.joined FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE', id),
+      ...this.one('SELECT id, name FROM teams WHERE id = ?', id), role, boards, isOrg: id === org, orgRoles: !!org && id !== org,
+      members: this.all(`SELECT u.id, u.name, u.email, u.owner AS runs, ${ROLE} AS role, m.joined, EXISTS (SELECT 1 FROM members o WHERE o.user = m.user AND o.team = ?) AS inOrg FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE`, org ?? '', id),
+      outside: id === org && me.owner ? this.outside(org) : [],
+      addable: org && id !== org && role !== 'member' && this.roleIn(org, me.id) ? this.all('SELECT u.id, u.name, u.email FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? AND NOT EXISTS (SELECT 1 FROM members n WHERE n.team = ? AND n.user = u.id) ORDER BY u.name COLLATE NOCASE', org, id) : [],
       // A link is as good as the role it gives, so managers do not see the ones for managers and admins.
       invites: role === 'member' ? [] : this.all('SELECT token, role, email, expires FROM invites WHERE team = ? AND expires > ? ORDER BY expires', id, Date.now()).filter((i) => role === 'admin' || i.role === 'member'),
     };
   }
+  /** Roles come from the organization, so an invite to another team cannot give one. */
+  inviteRole(team, body) { const role = oneOf(body.role, ROLES), org = this.org(); return org && team !== org ? 'member' : role; }
   makeInvite(team, me, body) {
-    const role = oneOf(body.role, ROLES), token = randomId(), now = Date.now();
+    const role = this.inviteRole(team, body), token = randomId(), now = Date.now();
     this.mayManage(team, me, role);
     this.run('DELETE FROM invites WHERE expires < ?', now);
     if (this.all('SELECT 1 FROM invites WHERE team = ? AND email IS NULL', team).length >= 50) stop(400, 'There are too many open invite links. Turn some off first.');
@@ -408,7 +452,7 @@ export class Directory extends DurableObject {
     if (i) this.run('DELETE FROM invites WHERE token = ?', token);
   }
   async mailInvites(team, me, body, url) {
-    const role = oneOf(body.role, ROLES), mine = this.mayManage(team, me, role);
+    const role = this.inviteRole(team, body), mine = this.mayManage(team, me, role);
     if (!mailReady(this.env)) stop(400, 'This site does not send email. Make an invite link instead.');
     if (!me.verified) stop(403, 'Confirm your own email first, under Your account.');
     const to = [...new Set((Array.isArray(body.emails) ? body.emails : []).map(email))];
@@ -434,6 +478,8 @@ export class Directory extends DurableObject {
       ...(i.email ? { email: i.email, known: !!this.one('SELECT 1 FROM users WHERE email = ?', i.email) } : {}) };
   }
   join(invite, user) {
+    const org = this.org();
+    if (org && invite.team !== org && !this.one('SELECT 1 FROM members WHERE user = ?', user)) this.join({ team: org, role: 'member' }, user); // everyone new is in the organization
     if (this.all('SELECT 1 FROM members WHERE team = ?', invite.team).length >= LIMITS.membersPerTeam) stop(400, 'That team is full.');
     this.run('INSERT OR IGNORE INTO members (team, user, role, joined) VALUES (?, ?, ?, ?)', invite.team, user, invite.role, Date.now());
     if (invite.email) this.run('DELETE FROM invites WHERE token = ?', invite.token); // meant for one person
@@ -446,11 +492,13 @@ export class Directory extends DurableObject {
   }
   notOwner(user) { if (this.one('SELECT 1 FROM users WHERE id = ? AND owner = 1', user)) stop(400, 'The person who runs this site stays an admin of every team.'); }
   lastAdmin(team, user) {
-    const admins = this.all("SELECT user FROM members WHERE team = ? AND role = 'admin'", team);
+    const admins = this.all(`SELECT m.user FROM members m WHERE m.team = ? AND ${ROLE} = 'admin'`, team);
     return admins.length === 1 && admins[0].user === user;
   }
   setMember(team, user, me, body) {
     this.admin(team, me);
+    const org = this.org();
+    if (org && team !== org) stop(400, 'Roles are set in the organization, and count in every team.');
     const role = oneOf(body.role, ROLES);
     if (role !== 'admin') this.notOwner(user);
     if (role !== 'admin' && this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first.');
@@ -458,30 +506,36 @@ export class Directory extends DurableObject {
   }
   async removeMember(team, user, me) {
     const leaving = user === me.id;
-    const target = this.one('SELECT role FROM members WHERE team = ? AND user = ?', team, user), mine = leaving ? this.member(team, me) : this.mayManage(team, me, target?.role ?? 'member');
+    const target = this.roleIn(team, user);
+    if (leaving) this.member(team, me); else this.mayManage(team, me, target ?? 'member');
     if (!target) stop(404, 'They are not in this team.');
     this.notOwner(user);
     if (this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first. Only the person who runs this site can delete a team.');
-    // Their boards stay with the team: an admin takes them over.
-    const heir = leaving || mine !== 'admin' ? this.one("SELECT user FROM members WHERE team = ? AND role = 'admin' AND user != ? ORDER BY joined LIMIT 1", team, user).user : me.id;
-    const affected = [...new Set([...this.visitedBy(user, team), ...this.all('SELECT id FROM boards WHERE team = ? AND owner = ?', team, user).map((r) => r.id)])];
-    this.tx(() => {
-      this.run('DELETE FROM members WHERE team = ? AND user = ?', team, user);
-      this.run('DELETE FROM board_people WHERE user = ? AND board IN (SELECT id FROM boards WHERE team = ?)', user, team);
-      this.run('DELETE FROM board_people WHERE user = ? AND board IN (SELECT id FROM boards WHERE team = ? AND owner = ?)', heir, team, user);
-      this.run('UPDATE boards SET owner = ? WHERE team = ? AND owner = ?', heir, team, user);
-    });
-    await this.recheck(affected);
+    // Whoever leaves the organization leaves every team.
+    const teams = team === this.org() ? this.all('SELECT team FROM members WHERE user = ?', user).map((r) => r.team) : [team];
+    const affected = new Set(this.tx(() => teams.flatMap((t) => this.dropFrom(t, user, leaving ? null : me))));
+    await this.recheck([...affected]);
+  }
+  /** Their boards stay with the team: an admin takes them over. */
+  dropFrom(team, user, by) {
+    const heir = by && this.roleIn(team, by.id) === 'admin' ? by.id : this.one(`SELECT m.user FROM members m WHERE m.team = ? AND ${ROLE} = 'admin' AND m.user != ? ORDER BY m.joined LIMIT 1`, team, user).user;
+    const affected = [...this.visitedBy(user, team), ...this.all('SELECT id FROM boards WHERE team = ? AND owner = ?', team, user).map((r) => r.id)];
+    this.run('DELETE FROM members WHERE team = ? AND user = ?', team, user);
+    this.run('DELETE FROM board_people WHERE user = ? AND board IN (SELECT id FROM boards WHERE team = ?)', user, team);
+    this.run('DELETE FROM board_people WHERE user = ? AND board IN (SELECT id FROM boards WHERE team = ? AND owner = ?)', heir, team, user);
+    this.run('UPDATE boards SET owner = ? WHERE team = ? AND owner = ?', heir, team, user);
+    return affected;
   }
   /** For the person who runs the site: names and sizes only, nothing about the boards. */
   allTeams(me) {
     if (!me.owner) stop(403, 'Only the person who runs this site can do that.');
     return { teams: this.all(`SELECT t.id, t.name, (SELECT COUNT(*) FROM members WHERE team = t.id) AS people, (SELECT COUNT(*) FROM boards WHERE team = t.id) AS boards,
-      (SELECT u.name FROM members m JOIN users u ON u.id = m.user WHERE m.team = t.id AND m.role = 'admin' ORDER BY u.owner, m.joined LIMIT 1) AS admin FROM teams t ORDER BY t.name COLLATE NOCASE`) };
+      (SELECT u.name FROM members m JOIN users u ON u.id = m.user WHERE m.team = t.id AND ${ROLE} = 'admin' ORDER BY u.owner, m.joined LIMIT 1) AS admin FROM teams t ORDER BY t.name COLLATE NOCASE`) };
   }
   async deleteTeam(team, me) {
     if (!me.owner) stop(403, 'Only the person who runs this site can delete a team.');
     if (!this.one('SELECT 1 FROM teams WHERE id = ?', team)) stop(404, 'That team no longer exists.');
+    if (team === this.org()) stop(400, 'This team is the organization. Turn that off first.');
     for (const { id } of this.all('SELECT id FROM boards WHERE team = ?', team)) await this.erase(id);
     this.tx(() => { for (const t of ['members', 'invites']) this.run(`DELETE FROM ${t} WHERE team = ?`, team); this.run('DELETE FROM teams WHERE id = ?', team); });
   }

@@ -37,6 +37,20 @@ The name and colors are in `client/brand.js`. The logo and tab icon are `client/
 
 Whoever adds a team is its admin. Members cannot add teams, and only the person who runs the site can delete one. That person is also an admin of every team and cannot be removed or given another role, but other people's private boards stay hidden from them. If you set `SIGNUP` to `open`, each person who signs up without an invite gets a team of their own and is its admin.
 
+### One team as the organization
+
+The person who runs the site can choose one team as the organization, under Members in that team, with **Make this the organization**. Before anything changes, it lists whose role would change and who is not in that team.
+
+- It is first in the team list, in its own color.
+- The role someone has there counts in every team they are in. Other teams show it but cannot change it. Managers can also rename those teams.
+- Only its managers and admins can add teams. Adding a team does not raise anyone's role.
+- Being in it does not open other teams: people see the teams they are added to. Its members can be added to a team without an invite.
+- New people who are invited to any team join it too, as members.
+- Someone who leaves it, or is removed, leaves every team.
+- People who were in other teams but not in it keep those teams and roles until the person who runs the site adds them.
+
+Each team's own roles are remembered, so **Stop using as the organization** brings them back.
+
 A new board can be edited by its team. A private board is hidden from everyone else, team admins and managers included. When someone leaves or is removed, an admin takes over their boards, private ones too. Deleted boards stay in the trash for 30 days.
 
 The server checks access on every live connection and image, and a change takes effect at once for people who have the board open.
