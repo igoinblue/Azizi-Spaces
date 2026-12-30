@@ -5,7 +5,7 @@ export const brand = {
   name: 'Azizi Spaces',
   logo: '#0d1a2a',
   tagline: 'A shared whiteboard for your team',
-  headline: 'AI OS',  // on the photo beside the sign-in form, client/sign-in.webp
+  headline: 'The architectural Teams OS',  // on the photo beside the sign-in form, client/sign-in.webp
   pitch: 'One space for the whole organization to sketch, plan and build together.',
   primary: '#1d4a43', // buttons, links and selection. Keep it dark: its text is white.
   tint: '#d8e8dc',    // the current page in the sidebar, and notices
