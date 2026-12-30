@@ -1,6 +1,7 @@
 // Drives real browsers: signing up, inviting, and editing one board together.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { serve } from './server.mjs';
 const { base, stop } = await serve(8792);
 const browser = await chromium.launch({ executablePath: process.env.CHROME });
@@ -64,6 +65,12 @@ await until('image reaches the other person', () => b.evaluate(() => { const e =
 await until('boards match with the image', same);
 const file = await b.evaluate(() => Object.values(window.board.api.getFiles())[0]);
 console.log(`     picture: ${Math.round((png.length * 0.75) / 1024)} KB as chosen, ${Math.round(((file.dataURL.length - 23) * 0.75) / 1024)} KB stored (${file.mimeType})`);
+
+// Downloading it, by the person who did not add it
+const pic = (await all(b)).find((e) => e.type === 'image'); await b.evaluate((id) => window.board.api.updateScene({ appState: { selectedElementIds: { [id]: true }, selectedGroupIds: {} } }), pic.id);
+const [saved] = await Promise.all([b.waitForEvent('download'), b.click('text="Download image"')]), bytes = readFileSync(await saved.path());
+assert.match(saved.suggestedFilename(), /image\.png$/); assert.equal(bytes.toString('latin1', 1, 4), 'PNG'); assert.equal(bytes.readUInt32BE(16), 1440); assert.equal(bytes.readUInt32BE(20), 960); console.log('ok   an image can be downloaded'); if (process.env.SHOTS) await b.screenshot({ path: `${process.env.SHOTS}/11-download.png` });
+await b.evaluate(() => window.board.api.updateScene({ appState: { selectedElementIds: {} } }));
 
 // Offline
 const setOff = (p) => p.evaluate(() => { const s = window.board.sync; s.realOpen = s.open; s.open = () => {}; s.lost(); });

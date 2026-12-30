@@ -6,7 +6,7 @@ import { Sync } from './sync.js';
 import { brand } from './brand.js';
 import { Brand } from './kit.jsx';
 import { Share } from './share.jsx';
-import { FramePanel, PlanEditor, TableEditor, TableHandles, useParts } from './tools.jsx';
+import { FramePanel, ImagePanel, PlanEditor, TableEditor, TableHandles, useParts } from './tools.jsx';
 import { ask, prefs } from './ui.js';
 
 const NOTES = [['Yellow', '#ffe27a'], ['Orange', '#ffc08a'], ['Pink', '#ffb3c7'], ['Purple', '#d5c2ff'], ['Blue', '#afd7ff'], ['Green', '#c9ec9a']];
@@ -137,6 +137,7 @@ function Board({ id, home }) {
       {parts && !viewing && !editing && (
         <div className={`parts${phone ? ' phone' : ''}`}>
           {parts.kind === 'frame' ? <FramePanel key={parts.ids.join()} api={api} {...parts} />
+            : parts.kind === 'image' ? <ImagePanel api={api} files={parts.files} name={state.title || 'Board'} />
             : <button onClick={() => setEditing({ kind: parts.kind, group: parts.group })}>{parts.kind === 'table' ? 'Edit table' : 'Edit schedule'}</button>}
         </div>)}
       {editing?.kind === 'table' && !viewing && <TableEditor api={api} group={editing.group} onClose={() => setEditing(null)} />}

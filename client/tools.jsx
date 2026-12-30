@@ -6,6 +6,7 @@ import { COLORS, fits, groupOf, newId } from './parts.js';
 import { blank, GRIDS, key, LIMIT, linesOf, newTable, readTable, resizeTable, saveTable, SIZE, tidyTable, writeTable } from './table.js';
 import { LIMIT as PROJECTS, newPlan, newRow, problem, readPlan, savePlan, tidyPlan, toDay, today, writePlan } from './plan.js';
 import { look } from './frames.js';
+import { download } from './images.js';
 
 const kindOf = (e) => (e?.customData?.cell || e?.customData?.grid ? 'table' : e?.customData?.plan ? 'plan' : null);
 
@@ -27,6 +28,7 @@ export function useParts(api, viewing) {
     let now = null;
     const frames = chosen.filter((e) => e.type === 'frame'), group = groupOf(chosen[0]);
     if (frames.length && frames.length === chosen.length) { const l = look(frames[0]); now = { kind: 'frame', ids: frames.map((f) => f.id), fill: l.fill, radius: l.radius ?? 8, max: Math.floor(Math.min(200, ...frames.map((f) => Math.min(f.width, f.height) / 2))) }; }
+    else if (chosen.length && chosen.every((e) => e.type === 'image' && e.fileId)) now = { kind: 'image', files: [...new Set(chosen.map((e) => e.fileId))] };
     else if (group && kindOf(chosen[0]) && chosen.every((e) => groupOf(e) === group)) {
       now = { kind: kindOf(chosen[0]), group };
       if (now.kind === 'table' && !app.selectedElementsAreBeingDragged && !app.isResizing && !app.isRotating && !app.editingTextElement) now.lines = { ...linesOf(all, group), zoom: app.zoom.value, sx: app.scrollX, sy: app.scrollY };
@@ -80,6 +82,16 @@ function Colors({ value, pick, none, label, commit }) {
       <input type="color" aria-label="Another color" title="Another color" value={value ?? '#ffffff'} onChange={(e) => (commit ?? pick)(e.target.value)} onBlur={(e) => commit && value && pick(e.target.value)} />
     </span>
   );
+}
+
+export function ImagePanel({ api, files, name }) {
+  const { busy, run } = useAction();
+  const save = () => run(async () => {
+    const have = api.getFiles();
+    if (files.some((f) => !have[f]?.dataURL)) return toast('Still loading. Try again in a moment.');
+    for (const [i, f] of files.entries()) { await download(have[f].dataURL, files.length > 1 ? `${name} image ${i + 1}` : `${name} image`); if (i < files.length - 1) await new Promise((r) => setTimeout(r, 300)); } // browsers drop downloads started all at once
+  });
+  return <button disabled={busy} onClick={save}>{files.length > 1 ? `Download ${files.length} images` : 'Download image'}</button>;
 }
 
 export function FramePanel({ api, ids, fill, radius, max }) {

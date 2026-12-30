@@ -15,3 +15,16 @@ export async function shrink(file) {
     return small && small.type === 'image/webp' && small.size < original.size ? small : original;
   } catch { return original; }
 }
+
+const ENDINGS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg', 'image/x-icon': 'ico' };
+/** Saves the picture as it is kept here. WebP, which many programs cannot open, becomes PNG; nothing is lost by that. */
+export async function download(dataURL, name) {
+  let blob = await (await fetch(dataURL)).blob();
+  if (blob.type === 'image/webp') try {
+    const bmp = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+    c.getContext('2d').drawImage(bmp, 0, 0);
+    blob = (await new Promise((ok) => c.toBlob(ok, 'image/png'))) ?? blob;
+  } catch { /* save it as it is */ }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim() || 'Image'}.${ENDINGS[blob.type] ?? 'png'}`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
