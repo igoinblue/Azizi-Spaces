@@ -74,6 +74,8 @@ fieldset { border: 0; margin: 20px 0 0; padding: 0; min-width: 0; } legend { pad
 fieldset label span { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 14px; background: var(--over); border: 1px solid var(--line); border-radius: 8px; color: var(--ink-2); font-weight: 500; } fieldset label:hover span { border-color: var(--strong); } fieldset input:checked + span { border-color: var(--sel); box-shadow: inset 0 0 0 1px var(--sel); color: var(--ink); } fieldset input:focus-visible + span { outline: 2px solid var(--sel); outline-offset: 2px; }
 [data-swatch] { width: 18px; height: 18px; border-radius: 50%; background: var(--sel); box-shadow: inset 0 0 0 1px rgba(128,128,128,.4); } [data-swatch=violet] { background: linear-gradient(90deg, #a78bfa 50%, #fff 50%); } [data-swatch=ochre] { background: #93601f; } .card .hint { font-size: 12px; margin: 20px 0 0; }
 
+.save { display: flex; align-items: center; gap: 8px; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); } .save span { display: flex; align-items: center; gap: 4px; color: var(--soft); }
+
 @media (max-width: 760px) {
   .space :is(input, select, textarea) { font-size: 16px !important; }
   .shell { display: block; } .side { position: static; height: auto; display: grid; grid-template-columns: 1fr auto; gap: 14px; padding: 16px; border-right: 0; border-bottom: 1px solid var(--line); } .side .brand { grid-area: 1 / 1; justify-self: start; margin-left: 0; } .switch { grid-column: 1 / -1; } .rename { grid-column: 1 / -1; justify-self: start; margin: -6px 0 0 2px; } #teamlabel { padding-left: 2px; }

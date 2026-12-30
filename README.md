@@ -39,7 +39,7 @@ Whoever adds a team is its admin. Members cannot add teams, and only the person 
 
 ### Colors
 
-Under **Settings**, each person picks light, dark or the same as their device, and an accent color. The choice is kept with their account. New people start in dark. The colors are in `client/space.css` and the list of choices is `LOOK` in `src/rules.js`. Boards have their own light and dark switch, and the sign-in pages are always dark.
+Under **Settings**, each person picks light, dark or the same as their device, and an accent color. It shows at once on that page, and **Save** keeps it with their account. People who have not chosen see light. The colors are in `client/space.css` and the list of choices is `LOOK` in `src/rules.js`. Boards have their own light and dark switch, and the sign-in pages are always dark.
 
 ### The list of boards
 

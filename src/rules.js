@@ -23,4 +23,4 @@ export function accepts(e) {
 export const beats = (a, b) => !b || a.version > b.version || (a.version === b.version && a.versionNonce < b.versionNonce);
 
 /** The looks people can choose. Their colors are in client/space.css. */
-export const LOOK = { mode: ['dark', 'light', 'device'], dark: ['violet', 'iris', 'amber', 'white'], light: ['ochre', 'terracotta', 'sienna', 'clay'] };
+export const LOOK = { mode: ['light', 'dark', 'device'], dark: ['violet', 'iris', 'amber', 'white'], light: ['ochre', 'terracotta', 'sienna', 'clay'] };

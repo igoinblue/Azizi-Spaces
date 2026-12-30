@@ -5,7 +5,7 @@ import { CopyLink, Brand, useAction } from './kit.jsx';
 import photo from './sign-in.webp';
 import { LOOK } from '../src/rules.js';
 import { Icon } from './icons.jsx';
-import { current, shade, wear } from './look.js';
+import { current, preview, shade, wear } from './look.js';
 import { Shell } from './side.jsx';
 import { newName, sureToDelete } from './teams.jsx';
 import { toast } from './ui.js';
@@ -181,11 +181,12 @@ export function Account({ home }) {
 
 const WORDS = { dark: 'Dark', light: 'Light', device: 'Same as my device', violet: 'Violet and white', iris: 'Violet', amber: 'Amber', white: 'White', ochre: 'Ochre', terracotta: 'Terracotta', sienna: 'Sienna', clay: 'Clay' };
 export function Settings({ home }) {
-  const [look, setLook] = useState(current), [, setTurn] = useState(0);
+  const [look, setLook] = useState(current), [kept, setKept] = useState(current), [saved, setSaved] = useState(false), { busy, error, run } = useAction(), [, setTurn] = useState(0);
   useEffect(() => { const q = matchMedia('(prefers-color-scheme: light)'), f = () => setTurn((n) => n + 1); q.addEventListener('change', f); return () => q.removeEventListener('change', f); }, []);
-  const mode = shade(look);
-  // Shows at once and is saved in turn, so the last choice is the one that stays.
-  const choose = (k, v) => { const next = { ...look, [k]: v }; setLook(next); wear(next); saving = saving.then(() => api('PATCH', 'me', { look: next })).catch((e) => toast(`That was not saved. ${e.message}`)); };
+  const mode = shade(look), changed = Object.keys(LOOK).some((k) => look[k] !== kept[k]);
+  const choose = (k, v) => { const next = { ...look, [k]: v }; setLook(next); preview(next); setSaved(false); };
+  const save = () => run(async () => { await api('PATCH', 'me', { look }); wear(look); setKept(look); setSaved(true); });
+  const undo = () => { setLook(kept); preview(kept); };
   return (
     <Shell home={home} view="settings"><div className="narrow">
       <header><h1>Settings</h1></header>
@@ -193,8 +194,9 @@ export function Settings({ home }) {
         <fieldset className="modes"><legend>Light or dark</legend>{LOOK.mode.map((m) => <label key={m}><input type="radio" name="mode" checked={look.mode === m} onChange={() => choose('mode', m)} /><span><Icon name={m} />{WORDS[m]}</span></label>)}</fieldset>
         <fieldset className="accents"><legend>Accent</legend>{LOOK[mode].map((a) => <label key={a}><input type="radio" name="accent" checked={look[mode] === a} onChange={() => choose(mode, a)} /><span><i data-swatch={a} />{WORDS[a]}</span></label>)}</fieldset>
         <p className="hint">Light and dark each remember their own accent. Boards have their own light and dark switch, in the menu on the board.</p>
+        <Err>{error && `That was not saved. ${error}`}</Err>
+        <div className="save"><button className="primary" disabled={busy || !changed} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>{changed && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}<span role="status">{changed ? 'Not saved yet' : saved ? <><Icon name="check" />Saved</> : ''}</span></div>
       </section>
     </div></Shell>
   );
 }
-let saving = Promise.resolve();
