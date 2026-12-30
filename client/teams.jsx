@@ -150,7 +150,7 @@ function OrgDialog({ team, was, onClose }) {
   const go = () => run(async () => { await api('POST', path, { go: true }); location.reload(); });
   return (
     <Dialog title={`Make ${team.name} the organization?`} onClose={onClose}>
-      <p>It goes to the top of the team list. The role someone has in {team.name} then counts in every team they are in{was ? `, instead of the one in ${was.name}` : ''}. Nobody is added to a team or removed from one.</p>
+      <p>It goes to the top of the team list. The role someone has in {team.name} then counts in every team they are in{was ? `, instead of the one in ${was.name}` : ''}. Nobody is added to a team or removed from one. Open invites to other teams become member invites.</p>
       {plan && <>
         {plan.changes.length > 0 ? <><p><strong>These roles change:</strong></p><ul className="plain">{plan.changes.map((c, i) => <li key={i}>{c.name} in {c.team}: {roleName(c.from).toLowerCase()} to <strong>{roleName(c.to).toLowerCase()}</strong></li>)}</ul></> : <p>No one’s role changes.</p>}
         {plan.outside.length > 0 && <><p><strong>Not in {team.name} yet:</strong></p><ul className="plain">{plan.outside.map((p) => <li key={p.id}>{p.name}, in {p.teams}</li>)}</ul><p>They keep their teams and roles there, but cannot add teams. You can add them to {team.name} on this page afterwards.</p></>}

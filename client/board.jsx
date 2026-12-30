@@ -1,3 +1,4 @@
+import './dots.js';
 import './frames.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Excalidraw, MainMenu, Footer, convertToExcalidrawElements, CaptureUpdateAction, FONT_FAMILY } from '@excalidraw/excalidraw';

@@ -138,6 +138,14 @@ const svg = (await exported('SVG')).toString(); assert.match(svg, /<rect[^>]*rx=
 const has = (png, color) => a.evaluate(async ([d, c]) => { const i = await createImageBitmap(await (await fetch(`data:image/png;base64,${d}`)).blob()), x = new OffscreenCanvas(i.width, i.height).getContext('2d'); x.drawImage(i, 0, 0); const p = x.getImageData(0, 0, i.width, i.height).data; let n = 0; for (let k = 0; k < p.length; k += 4) if ((p[k] << 16 | p[k + 1] << 8 | p[k + 2]) === c) n++; return n / (p.length / 4); }, [png.toString('base64'), color]);
 assert.ok((await has(await exported('PNG'), 0xffe27a)) > 0); const single = await exported('PNG', frame.id); const one = await has(single, 0xffe27a); assert.ok(one > 0.6, `yellow is ${one} of the frame`); console.log('ok   PNG has the frame background');
 
+// Dots behind the board: on the screen only, moving with it, in both modes
+const dots = (p, x) => p.evaluate((x) => { const c = document.querySelector('canvas.static'), k = c.width / c.clientWidth, d = c.getContext('2d').getImageData(x * k, 0, 200 * k, c.height).data, out = []; for (let i = 0; i < d.length; i += 4) if (d[i] < 0xe0) out.push(`${(i / 4) % (200 * k)},${Math.floor(i / 4 / (200 * k))}`); return out; }, x);
+await clear(a); const view = await a.evaluate(() => { const { scrollX, scrollY, zoom } = window.board.api.getAppState(); return { scrollX, scrollY, zoom }; }), goTo = (s) => a.evaluate(async (s) => { window.board.api.updateScene({ appState: s }); await new Promise((r) => setTimeout(r, 250)); }, s);
+await goTo({ scrollX: 90_000, scrollY: 0, zoom: { value: 1 } }); const first = await dots(a, 600); assert.ok(first.length > 100, 'dots are there'); await goTo({ scrollX: 90_011 }); assert.notDeepEqual(await dots(a, 600), first); await goTo({ scrollX: 90_022 }); assert.deepEqual(await dots(a, 600), first);
+for (const value of [0.1, 30]) { await goTo({ zoom: { value } }); const n = (await dots(a, 600)).length; assert.ok(n > first.length / 3 && n < first.length * 3, `${n} at ${value}`); }
+await goTo({ theme: 'dark', zoom: { value: 1 } }); assert.ok((await dots(a, 600)).length > 100); await goTo({ theme: 'light', ...view });
+await a.evaluate(() => { const draw = window.boardDots; window.calls = []; window.boardDots = (...x) => { window.calls.push(!!x[4]); draw(...x); }; }); await exported('PNG'); assert.ok(await a.evaluate(() => window.calls.includes(true))); console.log('ok   dots move with the board, in both modes, and stay out of exports');
+
 // A 9 MB image
 await clear(a); await a.waitForTimeout(150);
 const chooser = a.waitForEvent('filechooser'); await a.click('label:has([data-testid="toolbar-image"])');
