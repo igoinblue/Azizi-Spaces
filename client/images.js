@@ -27,7 +27,8 @@ window.previewImage = async (file, max = PREVIEW) => {
   try {
     const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
     const w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h)), id = ids.get(file);
-    if (max === PREVIEW && k === 1 && file.size <= LIGHT) { originals.delete(id); ready.add(id); return file; }
+    const hidden = file.size <= LIGHT && /Exif|eXIf|EXIF|xmp|XMP/.test(new TextDecoder('latin1').decode(await file.arrayBuffer())); // may say where it was taken: only for people who can edit
+    if (max === PREVIEW && k === 1 && file.size <= LIGHT && !hidden) { originals.delete(id); ready.add(id); return file; }
     const size = { resizeWidth: Math.max(1, Math.round(w * k)), resizeHeight: Math.max(1, Math.round(h * k)), resizeQuality: 'high' };
     const bmp = await createImageBitmap(file, size), c = canvas(size.resizeWidth, size.resizeHeight);
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
@@ -35,7 +36,7 @@ window.previewImage = async (file, max = PREVIEW) => {
     let small = await encode(c, 'image/webp', 0.85);
     if (small?.type !== 'image/webp' && file.type === 'image/jpeg') small = await encode(c, 'image/jpeg', 0.85); // Safari cannot make WebP
     if (!small) return null;
-    if (k === 1 && small.size >= file.size) { originals.delete(id); ready.add(id); return file; }
+    if (k === 1 && small.size >= file.size && !hidden) { originals.delete(id); ready.add(id); return file; }
     if (id) { originals.set(id, file); ready.add(id); }
     return new File([small], file.name, { type: small.type });
   } catch { return null; } finally { URL.revokeObjectURL(url); }

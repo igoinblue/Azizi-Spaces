@@ -42,7 +42,9 @@ const select = (p, id) => p.evaluate((id) => { const { api } = window.board, e =
 const save = async (p, id) => { await select(p, id); const [d] = await Promise.all([p.waitForEvent('download'), p.click('[aria-label="Image tools"] [aria-label="Download"]')]); return { name: d.suggestedFilename(), data: readFileSync(await d.path()) }; };
 const shown = (p, id) => p.evaluate(async (id) => { const f = window.board.api.getFiles()[id]; if (!f) return null; const b = await (await fetch(f.dataURL)).blob(), i = await createImageBitmap(b); return { type: b.type, size: b.size, w: i.width, h: i.height }; }, id);
 
-const { base, stop, dir } = await serve(8801, { ORIGINALS_GB: '0.03' });
+const config = '.wrangler-plain.test.jsonc', WITHOUT = ['--config', config]; process.on('exit', () => rmSync(config, { force: true }));
+writeFileSync(config, readFileSync('wrangler.jsonc', 'utf8').replace(/^\s*, "r2_buckets".*$/m, '')); assert.doesNotMatch(readFileSync(config, 'utf8'), /"r2_buckets"/);
+const { base, stop, dir } = await serve(8801, { ORIGINALS_GB: '0.03' }, WITHOUT);
 const a = await person('Ana'), b = await person('Ben'); await start(a, base);
 await a.click('text="Share"'); await a.selectOption('[aria-label="Link access"]', 'edit'); await a.click('[aria-label=Close]');
 await b.goto(a.url()); await b.waitForFunction(() => window.board?.sync.status === 'live' && window.board.api);
@@ -95,8 +97,14 @@ assert.equal(sha1((await save(phone, again)).data), again); ok('a phone download
 for (const p of [a, b, phone]) await p.context().close(); stop();
 
 // The same with R2
-const config = '.wrangler-r2.test.jsonc'; process.on('exit', () => rmSync(config, { force: true }));
-writeFileSync(config, readFileSync('wrangler.jsonc', 'utf8').replace(/\/\/ , ("r2_buckets".*)/, ', $1')); assert.match(readFileSync(config, 'utf8'), /^\s*, "r2_buckets"/m);
-const r2 = await serve(8802, {}, ['--config', config]), c = await person('Ana'); await start(c, r2.base); const kept = await add(c, 'Lobby.jpg', big, [450, 400]); await until('R2 takes the original', () => sent(c));
-await c.reload(); await c.waitForFunction((id) => window.board?.api?.getFiles()[id], kept); const back = await save(c, kept); assert.equal(sha1(back.data), kept); assert.equal(back.name, 'Lobby.jpg'); assert.ok(readdirSync(join(r2.dir, 'v3/r2'), { recursive: true }).length > 2); ok('R2 gives it back');
+// First without it, as the site once ran, then with it on the same data.
+const plain = await serve(8802, {}, WITHOUT), c = await person('Ana'); await start(c, plain.base); const kept = await add(c, 'Before.jpg', big, [450, 400]); await until('an original is kept with its board', () => sent(c)); const at = c.url();
+await c.goto('about:blank'); plain.stop(); await wait(1500);
+const r2 = await serve(8802, {}, [], plain.dir); await c.goto(at); await c.waitForFunction((id) => window.board?.api?.getFiles()[id], kept);
+const before = await save(c, kept); assert.equal(sha1(before.data), kept); assert.equal(before.name, 'Before.jpg'); ok('it can still be downloaded after the switch to R2');
+const small = await photo(c, 700, 500, 40), tagged = Buffer.concat([small.subarray(0, 2), turn, small.subarray(2)]); assert.ok(tagged.length < 300_000, `${tagged.length}`);
+const fresh = await add(c, 'After.jpg', next, [900, 500]), place = await add(c, 'Small.jpg', tagged, [500, 700]); await until('R2 takes the originals', () => sent(c));
+assert.equal(new Set(readdirSync(join(plain.dir, 'v3/r2'), { recursive: true }).filter((f) => f.includes('blobs/'))).size, 4); // two light copies and two originals
+await c.reload(); await c.waitForFunction((ids) => ids.every((id) => window.board?.api?.getFiles()[id]), [fresh, place]); const back = await save(c, fresh); assert.equal(sha1(back.data), fresh); assert.equal(back.name, 'After.jpg'); ok('R2 gives them back');
+assert.equal(await c.evaluate(async (id) => (await (await fetch(window.board.api.getFiles()[id].dataURL)).text()).includes('Exif'), place), false); assert.equal(sha1((await save(c, place)).data), place); ok('hidden details of a small photo are not on the board, only in its original');
 await browser.close(); assert.deepEqual(errors, []); console.log('all good'); r2.stop(); process.exit();

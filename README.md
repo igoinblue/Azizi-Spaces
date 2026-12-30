@@ -105,12 +105,15 @@ Boards show a light copy of each photo: at most 1920 px on the long side, as Web
 
 The original, up to 50 MB (`MAX_ORIGINAL`), is sent after the light copy and is loaded only when someone presses **Download**. It is kept exactly as added, with any hidden details such as where it was taken, so only people who can edit the board can get it. Tools pop up over a selected image: download, crop, lock, duplicate and delete. Click a locked image to unlock it. Some images have no original: those added before version 0.10, pasted from another board, or added when the space was full. Download then saves the board's copy. Adding the same photo again gives it back its original.
 
-At first, everything is kept with the boards, inside the 5 GB that is free. **On the free plan, Cloudflare stops saving when that is full**, so originals may take only 3 GB of it over all boards (`ORIGINALS_GB` in `wrangler.jsonc`). That is about 375 photos of 8 MB. After that, new photos keep only their light copy, and the person adding them is told. For more, switch to Cloudflare R2, which is about ten times cheaper per GB. It asks for a payment method, even for its free 10 GB (about 1,250 such photos).
+Images are kept in Cloudflare R2, which asks for a payment method even for its free 10 GB (about 1,250 photos of 8 MB). To set it up:
 
 1. Turn on R2 in the Cloudflare dashboard.
 2. Run `npx wrangler r2 bucket create azizi-spaces-files`.
-3. In `wrangler.jsonc`, uncomment the `r2_buckets` line and raise `ORIGINALS_GB`, for example to 9 to stay within the free 10 GB.
-4. Run `npm run deploy`.
+3. Run `npm run deploy`.
+
+`ORIGINALS_GB` in `wrangler.jsonc` limits how much space originals may take over all boards, and so the bill. At 100 GB that is about 12,500 photos of 8 MB. After that, new photos keep only their light copy, and the person adding them is told.
+
+To run without R2, remove the `r2_buckets` line and set `ORIGINALS_GB` to 3. Everything is then kept with the boards, inside the 5 GB that is free. **On the free plan, Cloudflare stops saving when that is full**, which is why originals may take only part of it.
 
 Images uploaded before the switch keep working. Images no longer on a board are removed with their originals after a day, the next time someone opens the board.
 

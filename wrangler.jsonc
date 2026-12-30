@@ -21,14 +21,15 @@
   // "open": anyone can create an account.
   // "EMAIL_FROM": the address emails come from, such as "hello@example.com", on
   // a domain you own. Empty means the site sends no email. See "Email" in README.md.
-  // "ORIGINALS_GB": how much space full-size photos may take, over all boards. See
-  // "Lots of images" in README.md.
-  "vars": { "SIGNUP": "invite", "ORIGINALS_GB": "3", "EMAIL_FROM": "hello@azizidevelopments.net" }
+  // "ORIGINALS_GB": how much space full-size photos may take, over all boards. It
+  // limits the bill: 100 GB in R2 is under $2 a month. Without R2, set it to 3.
+  // See "Lots of images" in README.md.
+  "vars": { "SIGNUP": "invite", "ORIGINALS_GB": "100", "EMAIL_FROM": "hello@azizidevelopments.net" }
 
   // Only to send through Cloudflare instead of Resend (needs the paid plan):
   // , "send_email": [{ "name": "EMAIL" }]
 
-  // Images are kept with their board until you turn this on. R2 is about ten
-  // times cheaper for lots of images. See "Lots of images" in README.md.
-  // , "r2_buckets": [{ "binding": "FILES", "bucket_name": "azizi-spaces-files" }]
+  // Where images are kept. Without this line they are kept with their board, which
+  // needs no payment card but has little room. See "Lots of images" in README.md.
+  , "r2_buckets": [{ "binding": "FILES", "bucket_name": "azizi-spaces-files" }]
 }

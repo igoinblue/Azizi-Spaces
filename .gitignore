@@ -3,4 +3,4 @@ node_modules
 .dev.vars
 dist
 test/shots
-.wrangler-r2.test.jsonc
+.wrangler-plain.test.jsonc
