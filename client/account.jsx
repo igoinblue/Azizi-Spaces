@@ -2,35 +2,43 @@ import { useEffect, useState } from 'react';
 import { api, stretch } from './api.js';
 import { brand } from './brand.js';
 import { CopyLink, Brand, useAction } from './kit.jsx';
+import photo from './sign-in.webp';
 import { newName, sureToDelete } from './teams.jsx';
 import { toast } from './ui.js';
 
-const Page = ({ title, children }) => <main className="door"><Brand /><h1>{title}</h1>{children}</main>;
+/** The pages for people who are not signed in: a photo on one side, a form on the other. */
+const Page = ({ title, quiet, children }) => (
+  <main className="gate">
+    <div className="scene"><img src={photo} alt="" /><Brand /><div className="pitch"><p>{brand.headline}</p><p>{brand.pitch}</p></div></div>
+    <div className="panel"><div className="inner"><Brand /><h1 className={quiet ? 'hide' : undefined}>{title}</h1>{children}</div></div>
+  </main>
+);
+const Pill = ({ label, hint, ...p }) => <label className="pill"><input required placeholder={label} aria-label={label} aria-describedby={hint ? `${p.id}-hint` : undefined} {...p} />{hint && <small id={`${p.id}-hint`}>{hint}</small>}</label>;
 const Field = ({ label, hint, ...p }) => <label className="field"><span>{label}</span><input required {...p} />{hint && <small>{hint}</small>}</label>;
 const Err = ({ children }) => (children ? <p className="err" role="alert">{children}</p> : null);
 const val = (e, k) => e.currentTarget.elements[k].value;
 const long = (p) => { if (p.length < 10) throw new Error('Use at least 10 characters.'); return p; };
 
-function Google({ home, invite, board, label = 'Continue with Google' }) {
+const G = <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.6 30.2.5 24 .5 14.6.5 6.5 5.9 2.6 13.8l7.8 6.1C12.3 13.9 17.7 9.5 24 9.5z" /><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4 7.1-10 7.1-17.5z" /><path fill="#FBBC05" d="M10.4 28.1c-.5-1.5-.8-3-.8-4.6s.3-3.1.8-4.6l-7.8-6.1C1 16.1 0 19.9 0 23.5s1 7.4 2.6 10.7l7.8-6.1z" /><path fill="#34A853" d="M24 47.5c6.2 0 11.5-2 15.4-5.5l-7.5-5.8c-2.1 1.4-4.8 2.3-7.9 2.3-6.3 0-11.7-4.4-13.6-10.4l-7.8 6.1C6.5 42.1 14.6 47.5 24 47.5z" /></svg>;
+function Google({ home, invite, board }) {
   if (!home.google) return null;
-  const q = new URLSearchParams({ ...(invite ? { invite } : {}), ...(board ? { board } : {}) });
-  return <><a className="google" href={`/api/google/start?${q}`}>{label}</a><p className="or">or</p></>;
+  return <a className="google" href={`/api/google/start?${new URLSearchParams({ ...(invite ? { invite } : {}), ...(board ? { board } : {}) })}`}>{G}Continue with Google</a>;
 }
 
 export function SignIn({ home, board }) {
   const { busy, error, run } = useAction(), problem = new URLSearchParams(location.search).get('problem'), [forgot, setForgot] = useState(false);
   const submit = (e) => { e.preventDefault(); const email = val(e, 'email'), pass = val(e, 'password'); run(async () => { await api('POST', 'signin', { email, key: await stretch(email, pass) }); location.href = board ? `/b/${board}` : '/'; }); };
   return (
-    <Page title={`Sign in to ${brand.name}`}>
-      <Err>{problem}</Err><Google home={home} board={board} />
+    <Page title={`Sign in to ${brand.name}`} quiet>
+      <p className="aside">{home.signup === 'open' ? <>Don’t have an account? <a href="/signup">Create one</a></> : 'New here? Ask someone on your team for an invite link.'}</p>
+      <Err>{problem}</Err>
       <form onSubmit={submit}>
-        <Field label="Email" id="email" type="email" autoComplete="username" autoFocus />
-        <Field label="Password" id="password" type="password" autoComplete="current-password" />
-        <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <Pill label="Email" id="email" type="email" autoComplete="username" autoFocus />
+        <Pill label="Password" id="password" type="password" autoComplete="current-password" />
+        <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button><Google home={home} board={board} />
       </form>
-      <p className="aside">{home.mail ? <a href="/forgot">Forgot your password?</a> : <button className="link" onClick={() => setForgot(!forgot)}>Forgot your password?</button>}{home.signup === 'open' ? <> New here? <a href="/signup">Create an account</a></> : null}</p>
+      <p className="aside">{home.mail ? <a href="/forgot">Forgot your password?</a> : <button className="link" onClick={() => setForgot(!forgot)}>Forgot your password?</button>}</p>
       {forgot && <p className="note">Ask the person who runs this site for a reset link. They can make one under Your account.</p>}
-      {home.signup !== 'open' && <p className="note">New here? You need an invite link from someone already using this site.</p>}
     </Page>
   );
 }
@@ -50,13 +58,12 @@ function SignUpForm({ invite, button, home, to }) {
   };
   if (sent) return <Sent to={sent} again={() => setSent('')}>Open the link in it to choose your name and password. It works for 24 hours.</Sent>;
   return (
-    <><Google home={home} invite={invite} />
-      <form onSubmit={submit} key={byMail ? 'mail' : 'full'}>
-        {!byMail && <Field label="Your name" id="name" maxLength={40} autoComplete="name" autoFocus />}
-        <Field label="Email" id="email" type="email" autoComplete="username" autoFocus={byMail} defaultValue={to} readOnly={!!to} hint={byMail ? 'We will send you a link to confirm it.' : undefined} />
-        {!byMail && <Field label="Password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." />}
-        <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'One moment…' : byMail ? 'Continue' : button}</button>
-      </form></>
+    <form onSubmit={submit} key={byMail ? 'mail' : 'full'}>
+        {!byMail && <Pill label="Your name" id="name" maxLength={40} autoComplete="name" autoFocus />}
+        <Pill label="Email" id="email" type="email" autoComplete="username" autoFocus={byMail} defaultValue={to} readOnly={!!to} hint={byMail ? 'We will send you a link to confirm it.' : undefined} />
+        {!byMail && <Pill label="Password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." />}
+        <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'One moment…' : byMail ? 'Continue' : button}</button><Google home={home} invite={invite} />
+      </form>
   );
 }
 
@@ -66,7 +73,7 @@ export function Forgot() {
   if (sent) return <Page title="Check your email"><p>If <strong className="wrap">{sent}</strong> has an account here, we sent it a link to choose a new password. The link works for 1 hour.</p><p className="note">Nothing after a few minutes? Check the spam folder, or <button className="link" onClick={() => setSent('')}>try again</button>.</p><p><a href="/signin">Back to sign in</a></p></Page>;
   return (
     <Page title="Forgot your password?"><p>Enter your email and we will send you a link to choose a new one.</p>
-      <form onSubmit={submit}><Field label="Email" id="email" type="email" autoComplete="username" autoFocus /><Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'Sending…' : 'Send link'}</button></form>
+      <form onSubmit={submit}><Pill label="Email" id="email" type="email" autoComplete="username" autoFocus /><Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'Sending…' : 'Send link'}</button></form>
       <p className="aside"><a href="/signin">Back to sign in</a></p></Page>
   );
 }
@@ -82,9 +89,9 @@ export function Confirm({ token, home }) {
   const submit = (e) => { e.preventDefault(); const name = val(e, 'name'), pass = val(e, 'password'); run(async () => { await api('POST', `confirm/${token}`, { go: true, name, key: await stretch(c.email, long(pass)) }); location.href = '/'; }); };
   return (
     <Page title="Finish your account"><form onSubmit={submit}>
-      <Field label="Email" id="email" type="email" value={c.email} readOnly autoComplete="username" />
-      <Field label="Your name" id="name" maxLength={40} autoComplete="name" autoFocus />
-      <Field label="Password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." />
+      <Pill label="Email" id="email" type="email" value={c.email} readOnly autoComplete="username" />
+      <Pill label="Your name" id="name" maxLength={40} autoComplete="name" autoFocus />
+      <Pill label="Password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." />
       <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'One moment…' : 'Create account'}</button></form></Page>
   );
 }
@@ -113,7 +120,7 @@ export function Invite({ token, home }) {
       {home.me ? (inv.joined ? <p>You are already in this team. <a href={`/t/${inv.team}`}>Open it</a></p>
         : <><Err>{error}</Err><button className="primary big" disabled={busy} onClick={accept}>Join as {home.me.name}</button></>)
         : mode === 'new' ? <><SignUpForm home={home} invite={token} to={inv.email} button="Create account and join" /><p className="aside">Already have an account? <button className="link" onClick={() => setMode('old')}>Sign in and join</button></p></>
-          : <><form onSubmit={signIn}><Field label="Email" id="email" type="email" autoComplete="username" defaultValue={inv.email} autoFocus={!inv.email} /><Field label="Password" id="password" type="password" autoComplete="current-password" autoFocus={!!inv.email} /><Err>{error}</Err><button className="primary big" disabled={busy}>Sign in and join</button></form><p className="aside">{home.mail && <a href="/forgot">Forgot your password?</a>} {!inv.known && <>New here? <button className="link" onClick={() => setMode('new')}>Create an account</button></>}</p></>}
+          : <><form onSubmit={signIn}><Pill label="Email" id="email" type="email" autoComplete="username" defaultValue={inv.email} autoFocus={!inv.email} /><Pill label="Password" id="password" type="password" autoComplete="current-password" autoFocus={!!inv.email} /><Err>{error}</Err><button className="primary big" disabled={busy}>Sign in and join</button></form><p className="aside">{home.mail && <a href="/forgot">Forgot your password?</a>} {!inv.known && <>New here? <button className="link" onClick={() => setMode('new')}>Create an account</button></>}</p></>}
     </Page>
   );
 }
@@ -126,8 +133,8 @@ export function Reset({ token }) {
   const submit = (e) => { e.preventDefault(); const pass = val(e, 'password'); run(async () => { await api('POST', `reset/${token}`, { key: await stretch(email, long(pass)) }); location.href = '/'; }); };
   return (
     <Page title="Choose a new password"><form onSubmit={submit}>
-      <Field label="Email" id="email" type="email" value={email} readOnly autoComplete="username" />
-      <Field label="New password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." autoFocus />
+      <Pill label="Email" id="email" type="email" value={email} readOnly autoComplete="username" />
+      <Pill label="New password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." autoFocus />
       <Err>{error}</Err><button className="primary big" disabled={busy}>Save and sign in</button></form></Page>
   );
 }
