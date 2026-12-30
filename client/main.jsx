@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { Account, Confirm, Forgot, Invite, Reset, SignIn, SignUp } from './account.jsx';
 import { Teams } from './teams.jsx';
 import { brand } from './brand.js';
+import { Brand } from './kit.jsx';
 import { prefs } from './ui.js';
 
 const root = createRoot(document.getElementById('app')), [, page = '', arg = '', sub = ''] = location.pathname.split('/');
@@ -27,9 +28,10 @@ async function start() {
   if (page === 't' && arg) return root.render(<Teams home={home} teamId={arg} view={['recent', 'starred', 'trash', 'members'].includes(sub) ? sub : 'all'} />);
   const last = teams.find((t) => t.id === prefs.get('team', null)) ?? teams[0];
   if (last) return location.replace(`/t/${last.id}`);
-  root.render(<NoTeam />);
+  root.render(<NoTeam me={me} />);
 }
-function NoTeam() {
+function NoTeam({ me }) {
+  if (!me.addTeams) return <main className="door"><Brand /><h1>You are not in a team</h1><p>Ask a team admin or manager to invite you. When you open their invite, your boards show up here.</p><p><a href="/account">Your account</a></p></main>;
   return <main className="door"><h1>You are not in a team</h1><p>Open an invite link to join one, or start your own.</p>
     <form onSubmit={async (e) => { e.preventDefault(); const { id } = await api('POST', 'teams', { name: e.currentTarget.elements.name.value }); location.href = `/t/${id}`; }}><label className="field"><span>Team name</span><input id="name" required maxLength={60} /></label><button className="primary big">Create team</button></form></main>;
 }

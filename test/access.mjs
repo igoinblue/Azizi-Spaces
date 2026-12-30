@@ -69,6 +69,13 @@ await ben.must('DELETE', `teams/${team}/invites/${memberLink}`); await gone(eve,
 await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'member' }); await ben.no(403, 'POST', `teams/${team}/invites`, { role: 'member' });
 ok('managers invite and remove members only, never see admin invites, and never get anyone\'s private boards');
 
+// Adding teams
+for (const p of [ben, eve]) { await p.no(403, 'POST', 'teams', { name: 'Mine' }); assert.equal((await p.must('GET', 'me')).me.addTeams, false); }
+await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'manager' }); await ben.no(403, 'POST', 'teams', { name: 'Mine' });
+await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'admin' }); assert.equal((await ben.must('GET', 'me')).me.addTeams, true); const extra = (await ben.must('POST', 'teams', { name: 'Second' })).id; await ben.must('DELETE', `teams/${extra}`);
+await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'member' }); await ben.no(403, 'POST', 'teams', { name: 'Mine' });
+ok('only the site owner and team admins can add teams');
+
 // A team board
 const { id: board } = await ana.must('POST', `teams/${team}/boards`, { title: 'Plan' });
 const a = await ana.open(board), b = await ben.open(board);

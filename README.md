@@ -28,11 +28,14 @@ The name and colors are in `client/brand.js`. The logo and tab icon are `client/
 
 | Who | What they can do |
 | --- | --- |
-| Team admin | Invite and remove people, change roles, rename or delete the team |
+| Person who runs the site | Add teams, and make password reset links |
+| Team admin | Add teams, invite and remove people, change roles, rename or delete the team |
 | Team manager | Everything a member can, plus invite people as members and remove members |
 | Team member | Create boards, and open boards shared with the team |
 | Board owner | Choose who can open the board, move it to another team, delete it |
 | Guest with a link | View or edit one board without an account, if its owner allows that |
+
+Members and managers cannot add teams. If you set `SIGNUP` to `open`, each person who signs up without an invite gets a team of their own and is its admin.
 
 A new board can be edited by its team. A private board is hidden from everyone else, team admins and managers included. When someone leaves or is removed, an admin takes over their boards, private ones too. Deleted boards stay in the trash for 30 days.
 
@@ -74,7 +77,7 @@ Start with Resend. If you move to Cloudflare's paid plan for other reasons, Clou
 1. Create an account, add your domain, and add the DNS records it shows.
 2. Create an API key that can only send.
 3. Set `EMAIL_FROM` in `wrangler.jsonc`, for example to `hello@example.com`, using that domain.
-4. Run `npx wrangler secret put RESEND_API_KEY` and paste the key.
+4. Run `npx wrangler secret put RESEND_API_KEY` and paste the key when it asks. On Windows you can double-click `set-resend-key.cmd` instead.
 5. Run `npm run deploy`.
 
 **Cloudflare**: add your domain under Email Sending in the dashboard, set `EMAIL_FROM`, uncomment `send_email` in `wrangler.jsonc`, leave `RESEND_API_KEY` unset, and deploy.

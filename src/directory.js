@@ -141,7 +141,7 @@ export class Directory extends DurableObject {
       case 'POST reset-links': return this.makeReset(me, body);
       case 'POST invites': return this.acceptInvite(a, me);
       case 'POST teams':
-        if (!a) return this.createTeam(me, body);
+        if (!a) { if (!this.mayAddTeams(me)) stop(403, 'Only team admins can add teams.'); return this.createTeam(me, body); }
         if (b === 'invites') return body.emails === undefined ? this.makeInvite(a, me, body) : this.mailInvites(a, me, body, ctx.url);
         if (b === 'boards') return this.createBoard(a, me, body);
         break;
@@ -166,7 +166,7 @@ export class Directory extends DurableObject {
   home(me) {
     const open = this.env.SIGNUP === 'open', first = !this.one('SELECT 1 FROM users LIMIT 1');
     return {
-      me: me && { ...me, owner: !!me.owner, google: !!me.google, pass: !!me.pass, verified: !!me.verified }, mail: mailReady(this.env), mailProblem: me?.owner ? this.ctx.storage.kv.get('mailProblem') : undefined, google: !!(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET), signup: open || first ? 'open' : 'invite', first,
+      me: me && { ...me, owner: !!me.owner, google: !!me.google, pass: !!me.pass, verified: !!me.verified, addTeams: this.mayAddTeams(me) }, mail: mailReady(this.env), mailProblem: me?.owner ? this.ctx.storage.kv.get('mailProblem') : undefined, google: !!(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET), signup: open || first ? 'open' : 'invite', first,
       teams: me ? this.all('SELECT t.id, t.name, m.role FROM members m JOIN teams t ON t.id = m.team WHERE m.user = ? ORDER BY t.name COLLATE NOCASE', me.id) : [],
     };
   }
@@ -355,6 +355,8 @@ export class Directory extends DurableObject {
     if (mine !== 'admin' && !(mine === 'manager' && role === 'member')) stop(403, mine === 'manager' ? 'Managers can only do that for members. Ask a team admin.' : 'Only team admins and managers can do that.');
     return mine;
   }
+  /** The person who runs the site, and anyone who is an admin of some team. */
+  mayAddTeams(me) { return !!me.owner || !!this.one("SELECT 1 FROM members WHERE user = ? AND role = 'admin' LIMIT 1", me.id); }
   createTeam(me, body) {
     if (this.all('SELECT 1 FROM members WHERE user = ?', me.id).length >= LIMITS.teamsPerPerson) stop(400, 'You are in too many teams to add another.');
     const id = randomId(), name = text(body.name, 'a team name', 60), now = Date.now();

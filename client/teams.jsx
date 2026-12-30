@@ -46,7 +46,7 @@ export function Teams({ home, teamId, view }) {
       <nav className="side" aria-label="Team">
         <Brand />
         <label className="switch"><span>Team</span><select id="team" value={teamId} onChange={(e) => { if (e.target.value === '+') newTeam(); else location.href = `/t/${e.target.value}`; }}>
-          {home.teams.map((t) => <option key={t.id} value={t.id}>{t.id === teamId && team ? team.name : t.name}</option>)}<option value="+">New team…</option></select></label>
+          {home.teams.map((t) => <option key={t.id} value={t.id}>{t.id === teamId && team ? team.name : t.name}</option>)}{home.me.addTeams && <option value="+">New team…</option>}</select></label>
         <div className="links">{VIEWS.map(([v, l]) => <a key={v} href={`/t/${teamId}${v === 'all' ? '' : `/${v}`}`} aria-current={view === v ? 'page' : undefined}>{l}</a>)}<a href={`/t/${teamId}/members`} aria-current={view === 'members' ? 'page' : undefined}>Members</a></div>
         <a className="me" href="/account"><Avatar name={home.me.name} /><span>{home.me.name}</span></a>
       </nav>
