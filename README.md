@@ -78,7 +78,9 @@ Boards made with the earlier version, before accounts, keep working for anyone w
 
 Select a frame by its edge or name to set its background color and corner radius.
 
-Tables and schedules are ordinary shapes in a group, so they sync, copy and export like anything else. The other two change Excalidraw's own code as the site is built (`spots` in `vite.config.js`). That is why its version is fixed in `package.json`: after an update, the build stops if any of those places has moved.
+On a board the mouse wheel zooms toward the pointer, and Shift with the wheel moves sideways. On a trackpad two fingers move the board and a pinch zooms. Browsers do not say which device scrolled, so `client/wheel.js` tells them apart by a wheel's even steps. A mouse with a very fine or free-spinning wheel may be taken for a trackpad; Ctrl and the wheel always zooms.
+
+Tables and schedules are ordinary shapes in a group, so they sync, copy and export like anything else. Frame styling, the More tools menu and the wheel change Excalidraw's own code as the site is built (`spots` in `vite.config.js`). That is why its version is fixed in `package.json`: after an update, the build stops if any of those places has moved.
 
 ## Sign-in
 

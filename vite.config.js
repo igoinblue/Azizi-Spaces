@@ -16,7 +16,7 @@ const fonts = {
 
 // Lets a frame have its own background and corner radius (see client/frames.js),
 // puts Table and Schedule in the More tools menu (see client/tools.jsx), and
-// takes larger images.
+// takes larger images. The mouse wheel zooms (see client/wheel.js).
 // If an Excalidraw update changes this code, the build stops and says so.
 const spots = [
   ['frame outline and clipping', 2, /(\w+)\.roundRect\(0,0,(\w+)\.width,\2\.height,(\w+\.radius\/\w+\.zoom\.value)\)/g, '$1.roundRect(0,0,$2.width,$2.height,window.frameLook.radius($2,$3))'],
@@ -33,6 +33,7 @@ const spots = [
   // Excalidraw shrinks photos in a way that freezes the page. See client/images.js.
   ['shrinking images', 1, /(\w+)=await (\w+)\(\1,\{maxWidthOrHeight:\w+\}\)/g, '$1=await window.previewImage($1)??await $2($1,{maxWidthOrHeight:1440})'],
   ['image beside the cursor', 1, /=await (\w+)\((\w+),\{maxWidthOrHeight:96\}\)/g, '=await window.previewImage($2,96)??await $1($2,{maxWidthOrHeight:96})'],
+  ['mouse wheel', 1, /if\((\w+)\.preventDefault\(\),\w+\)return;(?=let\{deltaX:\w+,deltaY:\w+\}=\1;if\(\1\.metaKey\|\|\1\.ctrlKey\).{1,400}?\.\.\.(\w+)\(\{viewportX:.{1,120}?nextZoom:(\w+)\()/g, '$&if(window.wheelZoom($1,this,$2,$3))return;'],
   ['largest image', 1, /=1440,(\w+)=4\*1024\*1024,/g, `=1440,$1=${MAX_FILE},`],
 ];
 const found = spots.map(() => 0);
