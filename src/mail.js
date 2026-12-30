@@ -26,7 +26,7 @@ function letter(subject, lines, button, url, end) {
     subject,
     text: `${lines.join('\n\n')}\n\n${button}:\n${url}\n\n${end}\n`,
     html: `<!doctype html><html lang="en"><body style="margin:0;padding:32px 20px;background:#fff;color:${brand.ink};font:16px/1.5 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"><div style="max-width:480px;margin:0 auto">
-<p style="margin:0 0 28px;font-weight:700;font-size:20px;color:${brand.logo}"><img src="${escape(new URL(url).origin)}/spaces-email.png" width="132" height="37" alt="${escape(brand.name)}" style="border:0;display:block"></p>
+<p style="margin:0 0 28px;font-weight:700;font-size:20px;color:${brand.logo}"><img src="${escape(new URL(url).origin)}/spaces-email.png" width="132" height="40" alt="${escape(brand.name)}" style="border:0;display:block"></p>
 ${lines.map((l) => p(l)).join('\n')}
 <p style="margin:24px 0"><a href="${escape(url)}" style="display:inline-block;background:${brand.primary};color:#fff;font-weight:600;text-decoration:none;padding:12px 20px;border-radius:8px">${escape(button)}</a></p>
 ${p('If the button does not work, copy this address into your browser:', 'font-size:14px;color:#5b6866;margin-bottom:4px')}
