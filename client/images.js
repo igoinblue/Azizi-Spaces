@@ -96,3 +96,16 @@ export async function sendOriginal(url, file) {
   if ([403, 413, 415].includes(res.status)) return 'The original of that photo could not be stored. The board keeps the lighter copy.';
   throw new Error();
 }
+
+/** A small copy for the list of boards, cut to its shape from the middle of the picture. */
+export async function coverOf(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+    const W = 240, H = 160, w = img.naturalWidth || W, h = img.naturalHeight || H, k = Math.max(W / w, H / h), c = canvas(W, H), x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.imageSmoothingQuality = 'high';
+    x.drawImage(img, (W - w * k) / 2, (H - h * k) / 2, w * k, h * k);
+    const small = await encode(c, 'image/webp', 0.85);
+    return small?.type === 'image/webp' ? small : await encode(c, 'image/jpeg', 0.85);
+  } catch { throw new Error('That file could not be read as a picture.'); } finally { URL.revokeObjectURL(url); }
+}

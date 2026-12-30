@@ -37,6 +37,10 @@ The name and colors are in `client/brand.js`. The logo's shapes are in `client/l
 
 Whoever adds a team is its admin. Members cannot add teams, and only the person who runs the site can delete one. That person is also an admin of every team and cannot be removed or given another role, but other people's private boards stay hidden from them. If you set `SIGNUP` to `open`, each person who signs up without an invite gets a team of their own and is its admin.
 
+### The list of boards
+
+Anyone with an account who can edit a board can give it a photo, by clicking the box beside its name or in its ••• menu. The browser makes a small copy (240 × 160, about 10 KB) and only that is kept, in the accounts database. It can be seen by those who can open the board. The list can be sorted by last updated, last opened, name or date created, and each browser remembers the choice.
+
 ### One team as the organization
 
 The person who runs the site can choose one team as the organization, under Members in that team, with **Make this the organization**. Before anything changes, it lists whose role would change and who is not in that team.

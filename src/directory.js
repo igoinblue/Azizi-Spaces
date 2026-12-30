@@ -58,6 +58,7 @@ export class Directory extends DurableObject {
       CREATE TABLE IF NOT EXISTS confirms (hash TEXT PRIMARY KEY, email TEXT NOT NULL, user TEXT, invite TEXT, expires INTEGER) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS mailed (n INTEGER PRIMARY KEY, who TEXT NOT NULL, at INTEGER);
       CREATE TABLE IF NOT EXISTS originals (board TEXT PRIMARY KEY, bytes INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS covers (board TEXT PRIMARY KEY, version TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS site (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;`);
     // Added after the first release. "verified": we know the address is theirs.
     const has = (table, column) => this.all(`PRAGMA table_info(${table})`).some((c) => c.name === column);
@@ -102,6 +103,21 @@ export class Directory extends DurableObject {
     if (visiting && user && role !== 'none') this.run('INSERT INTO visits (user, board, at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at', user.id, boardId, Date.now());
     return { known: true, role, user: user && { id: user.id, name: user.name } };
   }
+  // ---------- photos in the list ----------
+  async readCover(token, boardId, version) {
+    const board = this.board(boardId), user = await this.whoIs(token);
+    if (!board || (this.role(user?.id, board) === 'none' && !(user && board.owner === user.id))) return null; // owners see theirs in the trash too
+    return this.one('SELECT type, data FROM covers WHERE board = ? AND version = ?', boardId, version) ?? null;
+  }
+  /** Anyone with an account who can edit the board. Without `type`, removes it. */
+  async setCover(token, boardId, type, data) {
+    const user = await this.whoIs(token), role = user ? this.role(user.id, this.board(boardId)) : 'none';
+    if (RANK[role] < RANK.edit) return !user ? 401 : role === 'none' ? 404 : 403;
+    if (type) this.run('INSERT OR REPLACE INTO covers (board, version, type, data) VALUES (?, ?, ?, ?)', boardId, randomId(8), type, data);
+    else this.run('DELETE FROM covers WHERE board = ?', boardId);
+    return 200;
+  }
+
   /** Asked by a board after its sharing changed, about the people on it now. */
   rolesFor(boardId, userIds) {
     const board = this.one('SELECT * FROM boards WHERE id = ?', boardId);
@@ -422,11 +438,11 @@ export class Directory extends DurableObject {
   }
   showTeam(id, me) {
     const role = this.member(id, me), org = this.org();
-    const boards = this.all(`SELECT b.id, b.title, b.team_access, b.link_access, b.owner, b.created, b.updated, b.trashed, b.team, b.owner = ? AS mine, u.name AS ownerName, v.at AS opened, v.star AS star, p.role AS personal
-      FROM boards b JOIN users u ON u.id = b.owner LEFT JOIN visits v ON v.board = b.id AND v.user = ? LEFT JOIN board_people p ON p.board = b.id AND p.user = ? WHERE b.team = ?`, me.id, me.id, me.id, id)
+    const boards = this.all(`SELECT b.id, b.title, b.team_access, b.link_access, b.owner, b.created, b.updated, b.trashed, b.team, b.owner = ? AS mine, u.name AS ownerName, v.at AS opened, v.star AS star, p.role AS personal, c.version AS cover
+      FROM boards b JOIN users u ON u.id = b.owner LEFT JOIN visits v ON v.board = b.id AND v.user = ? LEFT JOIN board_people p ON p.board = b.id AND p.user = ? LEFT JOIN covers c ON c.board = b.id WHERE b.team = ?`, me.id, me.id, me.id, id)
       .filter((b) => b.mine || (!b.trashed && (b.team_access !== 'none' || b.link_access !== 'none' || b.personal)))
       .filter((b) => b.mine || b.team_access !== 'none' || b.personal || b.opened) // a private board shared by link is not advertised
-      .map((b) => ({ id: b.id, title: b.title, owner: b.ownerName, mine: !!b.mine, role: b.mine ? 'manage' : this.role(me.id, b), team: b.team_access, link: b.link_access, created: b.created, updated: b.updated, trashed: b.trashed, opened: b.opened, star: !!b.star }));
+      .map((b) => ({ id: b.id, title: b.title, owner: b.ownerName, mine: !!b.mine, role: b.mine ? 'manage' : this.role(me.id, b), team: b.team_access, link: b.link_access, created: b.created, updated: b.updated, trashed: b.trashed, opened: b.opened, star: !!b.star, cover: b.cover }));
     return {
       ...this.one('SELECT id, name FROM teams WHERE id = ?', id), role, boards, isOrg: id === org, orgRoles: !!org && id !== org,
       members: this.all(`SELECT u.id, u.name, u.email, u.owner AS runs, ${ROLE} AS role, m.joined, EXISTS (SELECT 1 FROM members o WHERE o.user = m.user AND o.team = ?) AS inOrg FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE`, org ?? '', id),
@@ -620,7 +636,7 @@ export class Directory extends DurableObject {
   async erase(id) {
     await this.boardObject(id).destroy();
     this.originalsOn(id, 0);
-    this.tx(() => { this.run('DELETE FROM boards WHERE id = ?', id); this.run('DELETE FROM board_people WHERE board = ?', id); this.run('DELETE FROM visits WHERE board = ?', id); });
+    this.tx(() => { this.run('DELETE FROM boards WHERE id = ?', id); this.run('DELETE FROM board_people WHERE board = ?', id); this.run('DELETE FROM covers WHERE board = ?', id); this.run('DELETE FROM visits WHERE board = ?', id); });
   }
   /** Once a day while the trash holds anything: erase what has been there 30 days. */
   async alarm() {

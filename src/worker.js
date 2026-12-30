@@ -6,6 +6,7 @@ import { accepts, beats, FILE_ID, IMAGE_TYPES, MAX_ELEMENT, MAX_FILE, MAX_ORIGIN
 const BOARD_ID = /^[A-Za-z0-9]{22}$/;
 const MAX_ELEMENTS = 20_000;
 const MAX_FILES = 5_000;
+const MAX_COVER = 100_000, COVER_TYPES = new Set(['image/webp', 'image/jpeg']); // browsers send about 10 KB
 const PIECE = 4_000_000; // a row can hold at most 8 MB, so larger images are kept in pieces
 const MAX_PEOPLE = 50;
 const MAX_MESSAGE = 2_000_000;
@@ -41,6 +42,19 @@ function refuse(code, reason) {
   const [client, server] = Object.values(new WebSocketPair());
   server.accept(); server.close(code, reason);
   return new Response(null, { status: 101, webSocket: client });
+}
+
+/** The small photo beside a board's name in the list. Kept with the accounts, so showing the list wakes no boards. */
+async function coverPhoto(request, directory, token, id, version) {
+  if (request.method === 'GET' && version) { const c = await directory.readCover(token, id, version); return c ? imageResponse(c.data, c.type) : json({ error: 'not found' }, 404); }
+  if (request.method === 'DELETE') { const status = await directory.setCover(token, id, null); return json(status === 200 ? { ok: true } : { error: 'You can only view this board.' }, status); }
+  if (request.method !== 'PUT') return json({ error: 'not allowed' }, 405);
+  const type = request.headers.get('content-type'), size = Number(request.headers.get('content-length'));
+  if (!COVER_TYPES.has(type)) return json({ error: 'That is not a picture.' }, 415);
+  if (!(size > 0 && size <= MAX_COVER)) return json({ error: 'That picture is too big.' }, 413);
+  const data = await request.arrayBuffer(); if (!data.byteLength || data.byteLength > MAX_COVER) return json({ error: 'That picture is too big.' }, 413);
+  const status = await directory.setCover(token, id, type, data);
+  return json(status === 200 ? { ok: true } : { error: 'You can only view this board.' }, status);
 }
 
 /** The photo as it was added, for Download. Boards themselves only load the light copy. */
@@ -82,6 +96,9 @@ export default {
     if ((method !== 'GET' || upgrade) && origin && origin !== url.origin) return json({ error: 'Wrong origin.' }, 403);
 
     if (pathname.startsWith('/api/google/')) return google(request, env, { url, token, directory, sessionCookie });
+
+    const cover = pathname.match(/^\/api\/boards\/([A-Za-z0-9]{22})\/cover(?:\/([a-z0-9]+))?$/i);
+    if (cover) return coverPhoto(request, directory, token, cover[1], cover[2]);
 
     const m = pathname.match(/^\/api\/boards\/([^/]+)\/(ws|files\/([^/]+?)(\/original)?)$/);
     if (!m) { // accounts, teams and sharing

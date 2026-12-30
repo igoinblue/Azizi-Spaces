@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import { Avatar, Brand, CopyLink, Dialog, useAction, when } from './kit.jsx';
+import { coverOf } from './images.js';
 import { ask, prefs, toast } from './ui.js';
 
 const ROLES = [['member', 'Member'], ['manager', 'Manager'], ['admin', 'Admin']];
 const roleName = (role) => ROLES.find(([r]) => r === role)[1];
 const VIEWS = [['all', 'All boards'], ['recent', 'Recent'], ['starred', 'Starred'], ['trash', 'Trash']];
+// How the list can be sorted, and the date each way shows.
+const SORTS = [['updated', 'Last updated', 'Last edited'], ['opened', 'Last opened', 'Last opened'], ['title', 'Name', 'Last edited'], ['created', 'Date created', 'Created']];
 const access = (b) => (b.link !== 'none' ? 'Anyone with the link' : b.team !== 'none' ? (b.team === 'view' ? 'Team can view' : 'Team can edit') : 'Private');
 
 export function Teams({ home, teamId, view }) {
-  const [team, setTeam] = useState(null), [bad, setBad] = useState(''), [find, setFind] = useState(''), [menu, setMenu] = useState(null), { busy, run, error } = useAction();
+  const [team, setTeam] = useState(null), [bad, setBad] = useState(''), [find, setFind] = useState(''), [menu, setMenu] = useState(null), [sort, setSort] = useState(() => SORTS.find(([k]) => k === prefs.get('sort', null)) ?? SORTS[0]), { busy, run, error } = useAction();
   const load = useCallback(() => api('GET', `teams/${teamId}`).then(setTeam, (e) => setBad(e.message)), [teamId]);
   useEffect(() => { prefs.set('team', teamId); load(); const f = () => document.visibilityState === 'visible' && load(); document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [load]);
   useEffect(() => { if (!menu) return; const f = (e) => { if (!e.target.closest?.('.menuwrap') || e.key === 'Escape') setMenu(null); }; addEventListener('pointerdown', f); addEventListener('keydown', f); return () => { removeEventListener('pointerdown', f); removeEventListener('keydown', f); }; }, [menu]);
@@ -18,10 +21,16 @@ export function Teams({ home, teamId, view }) {
   const boards = useMemo(() => {
     const q = find.trim().toLowerCase();
     return (team?.boards ?? []).filter((b) => (view === 'trash' ? b.trashed : !b.trashed) && (view !== 'starred' || b.star) && (view !== 'recent' || b.opened) && (!q || b.title.toLowerCase().includes(q) || b.owner.toLowerCase().includes(q)))
-      .sort((a, b) => (view === 'recent' ? b.opened - a.opened : view === 'trash' ? b.trashed - a.trashed : b.updated - a.updated));
-  }, [team, find, view]);
+      .sort((a, b) => (view === 'recent' ? b.opened - a.opened : view === 'trash' ? b.trashed - a.trashed
+        : sort[0] === 'title' ? a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }) || b.updated - a.updated : (b[sort[0]] || 0) - (a[sort[0]] || 0) || b.updated - a.updated));
+  }, [team, find, view, sort]);
 
   const act = (f, done) => { setMenu(null); return run(async () => { await f(); if (done) toast(done); await load(); }); };
+  const setCover = (b, body) => act(async () => { const res = await fetch(`/api/boards/${b.id}/cover`, body ? { method: 'PUT', headers: { 'content-type': body.type }, body } : { method: 'DELETE' }); if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? 'The photo could not be saved. Try again.'); }, body ? 'Photo saved.' : 'Photo removed.');
+  const pickCover = (b) => {
+    setMenu(null); const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+    input.onchange = async () => { try { setCover(b, await coverOf(input.files[0])); } catch (e) { toast(e.message); } }; input.click();
+  };
   const create = (kind) => run(async () => { const { id } = await api('POST', `teams/${teamId}/boards`, { access: kind }); location.href = `/b/${id}`; });
   const newTeam = async () => { const name = await ask({ title: 'Name the new team', input: '', ok: 'Create team' }); if (name) run(async () => { location.href = `/t/${(await api('POST', 'teams', { name })).id}`; }); };
   const renameTeam = async () => { const name = await newName(team); if (name) act(() => api('PATCH', `teams/${teamId}`, { name }), 'Team renamed.'); };
@@ -29,15 +38,15 @@ export function Teams({ home, teamId, view }) {
   const erase = async (b) => { setMenu(null); if (await ask({ title: `Delete “${b.title}” forever?`, text: 'Its contents and images are erased. This cannot be undone.', ok: 'Delete forever' })) act(() => api('DELETE', `boards/${b.id}`), 'Board deleted.'); };
   const move = async (b, to) => act(() => api('PATCH', `boards/${b.id}`, { team: to.id }), `Moved to ${to.name}.`);
 
-  const others = home.teams.filter((t) => t.id !== teamId), here = view === 'members' ? 'Members' : VIEWS.find(([v]) => v === view)?.[1];
+  const others = home.teams.filter((t) => t.id !== teamId), dated = ['recent', 'trash'].includes(view) ? SORTS[0] : sort, day = (b) => when(b[dated[0] === 'title' ? 'updated' : dated[0]]), here = view === 'members' ? 'Members' : VIEWS.find(([v]) => v === view)?.[1];
   const row = (b) => (
     <tr key={b.id}>
       <td className="star"><button className="quiet" aria-pressed={b.star} aria-label={b.star ? `Unstar ${b.title}` : `Star ${b.title}`} onClick={() => act(() => api('PATCH', `boards/${b.id}`, { star: !b.star }))} disabled={!!b.trashed}>{b.star ? '★' : '☆'}</button></td>
-      <td className="name">{b.trashed ? <strong>{b.title}</strong> : <a href={`/b/${b.id}`}>{b.title}</a>}<small>{b.mine ? 'You' : b.owner}, {when(b.updated).toLowerCase()}</small></td>
-      <td className="opt">{b.mine ? 'You' : b.owner}</td><td className="opt">{b.trashed ? `Deleted ${when(b.trashed).toLowerCase()}` : when(b.updated)}</td><td className="opt">{access(b)}</td>
+      <td className="name"><div className="titled"><Cover b={b} pick={!b.trashed && ['manage', 'edit'].includes(b.role) ? () => pickCover(b) : null} /><div>{b.trashed ? <strong>{b.title}</strong> : <a href={`/b/${b.id}`}>{b.title}</a>}<small>{b.mine ? 'You' : b.owner}, {day(b).toLowerCase()}</small></div></div></td>
+      <td className="opt">{b.mine ? 'You' : b.owner}</td><td className="opt">{b.trashed ? `Deleted ${when(b.trashed).toLowerCase()}` : day(b)}</td><td className="opt">{access(b)}</td>
       <td className="menuwrap">{(b.trashed || ['manage', 'edit'].includes(b.role)) && <button className="quiet" aria-label={`More for ${b.title}`} aria-expanded={menu === b.id} onClick={() => setMenu(menu === b.id ? null : b.id)}>•••</button>}
         {menu === b.id && <div className="menu">{b.trashed ? <><button onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: false }), 'Board restored.')}>Restore</button><button className="danger" onClick={() => erase(b)}>Delete forever</button></>
-          : <><button onClick={() => rename(b)}>Rename</button>{b.mine && others.map((t) => <button key={t.id} onClick={() => move(b, t)}>Move to {t.name}</button>)}{b.mine && <button className="danger" onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: true }), 'Moved to the trash for 30 days.')}>Move to trash</button>}</>}</div>}</td>
+          : <><button onClick={() => rename(b)}>Rename</button><button onClick={() => pickCover(b)}>{b.cover ? 'Change photo' : 'Add photo'}</button>{b.cover && <button onClick={() => setCover(b)}>Remove photo</button>}{b.mine && others.map((t) => <button key={t.id} onClick={() => move(b, t)}>Move to {t.name}</button>)}{b.mine && <button className="danger" onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: true }), 'Moved to the trash for 30 days.')}>Move to trash</button>}</>}</div>}</td>
     </tr>
   );
 
@@ -55,8 +64,9 @@ export function Teams({ home, teamId, view }) {
         {team && (view === 'members' ? <Members team={team} me={home.me} org={home.org} mail={home.mail} load={load} /> : <>
           <header><h1>{here}</h1><div className="actions"><button className="line" disabled={busy} onClick={() => create('none')}>New private board</button><button className="primary" disabled={busy} onClick={() => create('edit')}>New board</button></div></header>
           <OldBoards teamId={teamId} load={load} teamName={team.name} />
-          {(team.boards.length > 0) && <input className="search" type="search" id="find" placeholder="Search by board or owner" aria-label="Search boards" value={find} onChange={(e) => setFind(e.target.value)} />}
-          {boards.length ? <table className="boards"><thead><tr><th><span className="hide">Star</span></th><th>Name</th><th className="opt">Owner</th><th className="opt">{view === 'trash' ? 'Deleted' : 'Last edited'}</th><th className="opt">Who can open it</th><th><span className="hide">More</span></th></tr></thead><tbody>{boards.map(row)}</tbody></table>
+          {(team.boards.length > 0) && <div className="find"><input className="search" type="search" id="find" placeholder="Search by board or owner" aria-label="Search boards" value={find} onChange={(e) => setFind(e.target.value)} />
+            {!['recent', 'trash'].includes(view) && <label>Sort by <select id="sort" value={sort[0]} onChange={(e) => { prefs.set('sort', e.target.value); setSort(SORTS.find(([k]) => k === e.target.value)); }}>{SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>}</div>}
+          {boards.length ? <table className="boards"><thead><tr><th><span className="hide">Star</span></th><th>Name</th><th className="opt">Owner</th><th className="opt">{view === 'trash' ? 'Deleted' : dated[2]}</th><th className="opt">Who can open it</th><th><span className="hide">More</span></th></tr></thead><tbody>{boards.map(row)}</tbody></table>
             : <p className="empty">{find ? 'No boards match that.' : { all: `${team.name} has no boards yet. Make one, and everyone in the team can open it.`, recent: 'Boards you open show up here.', starred: 'Star a board to keep it here.', trash: 'The trash is empty. Boards you delete stay here for 30 days.' }[view]}</p>}
         </>)}
       </main>
@@ -64,6 +74,12 @@ export function Teams({ home, teamId, view }) {
   );
 }
 
+/** A board's photo, which opens it. Without one, its first letter, which adds a photo for those who may. */
+function Cover({ b, pick }) {
+  const letter = [...b.title.trim()][0]?.toUpperCase();
+  if (b.cover) { const img = <img src={`/api/boards/${b.id}/cover/${b.cover}`} alt="" loading="lazy" width="60" height="40" />; return b.trashed ? <span className="cover">{img}</span> : <a className="cover" href={`/b/${b.id}`} tabIndex={-1} aria-hidden="true">{img}</a>; }
+  return pick ? <button className="cover" aria-label={`Add a photo to ${b.title}`} title="Add photo" onClick={pick}><span>{letter}</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h3l1.2-2h5.6l1.2 2h3v10.5H3zM10 8v5M7.5 10.5h5" /></svg></button> : <span className="cover" aria-hidden="true"><span>{letter}</span></span>;
+}
 const mayRename = (team, me) => team.role === 'admin' || me.owner || (team.orgRoles && team.role === 'manager');
 const Badge = ({ org, name }) => (org ? <span className="badge org"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 17V4.5L11 3v14M11 8h5v9M2.5 17h15M6.5 7.5h2M6.5 10.5h2M6.5 13.5h2" /></svg></span> : <span className="badge" aria-hidden="true">{[...name][0]?.toUpperCase()}</span>);
 
