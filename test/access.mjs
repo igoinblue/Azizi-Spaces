@@ -54,6 +54,21 @@ await ben.no(403, 'DELETE', `teams/${team}/members/${cyId}`); await ben.no(403, 
 await ana.no(400, 'DELETE', `teams/${team}/members/${anaId}`); await ana.no(400, 'PATCH', `teams/${team}/members/${anaId}`, { role: 'member' });
 await ben.no(403, 'POST', 'reset-links', { email: 'ana@example.com' }); ok('members cannot act as admins, and a team keeps an admin');
 
+// Managers
+const gone = async (p, inv) => p.no(404, 'GET', `invites/${inv}`);
+await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'manager' });
+const adminLink = (await ana.must('POST', `teams/${team}/invites`, { role: 'admin' })).token, managerLink = (await ana.must('POST', `teams/${team}/invites`, { role: 'manager' })).token, memberLink = (await ben.must('POST', `teams/${team}/invites`, { role: 'member' })).token;
+assert.deepEqual((await ben.must('GET', `teams/${team}`)).invites.map((i) => i.token), [memberLink]); assert.equal((await ana.must('GET', `teams/${team}`)).invites.length, 3); assert.deepEqual((await cy.must('GET', `teams/${team}`)).invites, []);
+for (const role of ['admin', 'manager']) { await ben.no(403, 'POST', `teams/${team}/invites`, { role }); await ben.no(403, 'PATCH', `teams/${team}/members/${benId}`, { role }); await ben.no(403, 'PATCH', `teams/${team}/members/${cyId}`, { role }); }
+for (const t of [adminLink, managerLink]) { await ben.no(403, 'DELETE', `teams/${team}/invites/${t}`); await ana.must('DELETE', `teams/${team}/invites/${t}`); }
+await ben.no(403, 'DELETE', `teams/${team}/members/${anaId}`); await ben.no(403, 'PATCH', `teams/${team}`, { name: 'x' }); await ben.no(403, 'DELETE', `teams/${team}`); await cy.no(403, 'DELETE', `teams/${team}/invites/${memberLink}`);
+await eve.must('POST', `invites/${memberLink}`, {}); await ana.must('PATCH', `teams/${team}/members/${eveId}`, { role: 'manager' }); await ben.no(403, 'DELETE', `teams/${team}/members/${eveId}`); await ana.must('PATCH', `teams/${team}/members/${eveId}`, { role: 'member' });
+const { id: eves } = await eve.must('POST', `teams/${team}/boards`, { access: 'none' }); assert.deepEqual((await ben.open(eves)).closed, [4403, 'denied']);
+await ben.must('DELETE', `teams/${team}/members/${eveId}`); assert.deepEqual((await ben.open(eves)).closed, [4403, 'denied']); assert.equal((await ana.open(eves)).role, 'manage');
+await ben.must('DELETE', `teams/${team}/invites/${memberLink}`); await gone(eve, memberLink); await ana.no(400, 'PATCH', `teams/${team}/members/${anaId}`, { role: 'manager' });
+await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'member' }); await ben.no(403, 'POST', `teams/${team}/invites`, { role: 'member' });
+ok('managers invite and remove members only, never see admin invites, and never get anyone\'s private boards');
+
 // A team board
 const { id: board } = await ana.must('POST', `teams/${team}/boards`, { title: 'Plan' });
 const a = await ana.open(board), b = await ben.open(board);

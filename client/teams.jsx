@@ -3,6 +3,8 @@ import { api } from './api.js';
 import { Avatar, Brand, CopyLink, Dialog, useAction, when } from './kit.jsx';
 import { ask, prefs, toast } from './ui.js';
 
+const ROLES = [['member', 'Member'], ['manager', 'Manager'], ['admin', 'Admin']];
+const roleName = (role) => ROLES.find(([r]) => r === role)[1];
 const VIEWS = [['all', 'All boards'], ['recent', 'Recent'], ['starred', 'Starred'], ['trash', 'Trash']];
 const access = (b) => (b.link !== 'none' ? 'Anyone with the link' : b.team !== 'none' ? (b.team === 'view' ? 'Team can view' : 'Team can edit') : 'Private');
 
@@ -73,23 +75,23 @@ function OldBoards({ teamId, teamName, load }) {
 }
 
 function Members({ team, me, mail, load }) {
-  const admin = team.role === 'admin', [inviting, setInviting] = useState(false), { run, error } = useAction();
+  const admin = team.role === 'admin', manages = (role) => admin || (team.role === 'manager' && role === 'member'), [inviting, setInviting] = useState(false), { run, error } = useAction();
   useEffect(() => { if (error) toast(error); }, [error]);
   const act = (f, done) => run(async () => { await f(); if (done) toast(done); await load(); });
-  const remove = async (m) => { if (await ask({ title: `Remove ${m.name}?`, text: 'They lose access to this team’s boards right away. Boards they own, including private ones, become yours.', ok: 'Remove' })) act(() => api('DELETE', `teams/${team.id}/members/${m.id}`), `${m.name} was removed.`); };
+  const remove = async (m) => { if (await ask({ title: `Remove ${m.name}?`, text: `They lose access to this team’s boards right away. Boards they own, including private ones, ${admin ? 'become yours' : 'go to a team admin'}.`, ok: 'Remove' })) act(() => api('DELETE', `teams/${team.id}/members/${m.id}`), `${m.name} was removed.`); };
   const leave = async () => { if (await ask({ title: `Leave ${team.name}?`, text: 'You lose access to its boards. Boards you own here, including private ones, go to a team admin.', ok: 'Leave team' })) run(async () => { await api('DELETE', `teams/${team.id}/members/${me.id}`); prefs.set('team', null); location.href = '/'; }); };
   const rename = async () => { const name = await ask({ title: 'Rename team', input: team.name, ok: 'Rename' }); if (name) act(() => api('PATCH', `teams/${team.id}`, { name })); };
   const erase = async () => { const name = await ask({ title: `Delete ${team.name}?`, text: `This erases all of its boards for everyone, for good, including private ones. Type ${team.name} to confirm.`, input: '', ok: 'Delete team' }); if (name === null) return; if (name !== team.name) return toast('The name did not match, so nothing was deleted.'); run(async () => { await api('DELETE', `teams/${team.id}`); prefs.set('team', null); location.href = '/'; }); };
   return (
     <>
-      <header><h1>Members</h1>{admin && <div className="actions"><button className="primary" onClick={() => setInviting(true)}>Invite people</button></div>}</header>
+      <header><h1>Members</h1>{manages('member') && <div className="actions"><button className="primary" onClick={() => setInviting(true)}>Invite people</button></div>}</header>
       <table className="boards people"><thead><tr><th>Name</th><th className="opt">Email</th><th>Role</th><th><span className="hide">Remove</span></th></tr></thead><tbody>
         {team.members.map((m) => <tr key={m.id}><td className="name"><span className="who"><Avatar name={m.name} /><span>{m.name}{m.id === me.id ? ' (you)' : ''}<small>{m.email}</small></span></span></td><td className="opt">{m.email}</td>
-          <td>{admin ? <select aria-label={`Role for ${m.name}`} value={m.role} onChange={(e) => act(() => api('PATCH', `teams/${team.id}/members/${m.id}`, { role: e.target.value }), 'Role changed.')}><option value="member">Member</option><option value="admin">Admin</option></select> : m.role === 'admin' ? 'Admin' : 'Member'}</td>
-          <td className="end">{m.id === me.id ? <button className="quiet" onClick={leave}>Leave</button> : admin && <button className="quiet" onClick={() => remove(m)}>Remove</button>}</td></tr>)}
+          <td>{admin ? <select aria-label={`Role for ${m.name}`} value={m.role} onChange={(e) => act(() => api('PATCH', `teams/${team.id}/members/${m.id}`, { role: e.target.value }), 'Role changed.')}>{ROLES.map(([r, l]) => <option key={r} value={r}>{l}</option>)}</select> : roleName(m.role)}</td>
+          <td className="end">{m.id === me.id ? <button className="quiet" onClick={leave}>Leave</button> : manages(m.role) && <button className="quiet" onClick={() => remove(m)}>Remove</button>}</td></tr>)}
       </tbody></table>
-      <p className="empty">Admins invite and remove people and change the team. They cannot open someone else’s private board.</p>
-      {admin && team.invites.length > 0 && <section><h2>Open invites</h2><ul className="invites">{team.invites.map((i) => <li key={i.token}><span className="wrap">{i.email ? <><strong>{i.email}</strong> joins</> : 'Link. Joins'} as {i.role === 'admin' ? 'an admin' : 'a member'}. Works until {new Date(i.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.</span><span>{!i.email && <button className="quiet" onClick={() => navigator.clipboard.writeText(`${location.origin}/invite/${i.token}`).then(() => toast('Link copied.'))}>Copy</button>}<button className="quiet" onClick={() => act(() => api('DELETE', `teams/${team.id}/invites/${i.token}`), i.email ? 'Invite cancelled.' : 'Link turned off.')}>{i.email ? 'Cancel' : 'Turn off'}</button></span></li>)}</ul></section>}
+      <p className="empty">Managers can invite and remove members. Admins can also change roles and the team. Neither can open someone else’s private board.</p>
+      {team.invites.length > 0 && <section><h2>Open invites</h2><ul className="invites">{team.invites.map((i) => <li key={i.token}><span className="wrap">{i.email ? <><strong>{i.email}</strong> joins</> : 'Link. Joins'} as {i.role === 'admin' ? 'an admin' : `a ${i.role}`}. Works until {new Date(i.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.</span><span>{!i.email && <button className="quiet" onClick={() => navigator.clipboard.writeText(`${location.origin}/invite/${i.token}`).then(() => toast('Link copied.'))}>Copy</button>}<button className="quiet" onClick={() => act(() => api('DELETE', `teams/${team.id}/invites/${i.token}`), i.email ? 'Invite cancelled.' : 'Link turned off.')}>{i.email ? 'Cancel' : 'Turn off'}</button></span></li>)}</ul></section>}
       {admin && <section className="foot"><button className="line" onClick={rename}>Rename team</button><button className="danger" onClick={erase}>Delete team</button></section>}
       {inviting && <InviteDialog team={team} mail={mail} onClose={() => { setInviting(false); load(); }} />}
     </>
@@ -102,7 +104,7 @@ function InviteDialog({ team, mail, onClose }) {
   const submit = (e) => { e.preventDefault(); run(async () => { const r = await api('POST', path, { role, emails: list }); setDone(r); setEmails(r.failed.map((f) => f.email).join('\n')); }); };
   return (
     <Dialog title={`Invite people to ${team.name}`} onClose={onClose}>
-      <label className="as">They join as <select value={role} onChange={(e) => { setRole(e.target.value); setLink(null); }}><option value="member">Member</option><option value="admin">Admin</option></select></label>
+      {team.role === 'admin' && <label className="as">They join as <select value={role} onChange={(e) => { setRole(e.target.value); setLink(null); }}>{ROLES.map(([r, l]) => <option key={r} value={r}>{l}</option>)}</select></label>}
       {mail && <form onSubmit={submit}>
         <label className="field"><span>Email addresses</span><textarea id="emails" rows={3} required autoFocus value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="One per line, or separated by commas" /></label>
         {done && <div role="status">{done.sent.length > 0 && <p>Sent to {done.sent.join(', ')}.</p>}{done.failed.map((f) => <p className="err" key={f.email}>{f.email}: {f.why}</p>)}</div>}

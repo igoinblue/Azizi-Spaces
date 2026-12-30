@@ -7,6 +7,7 @@ const LIMITS = { teamsPerPerson: 50, boardsPerTeam: 2000, membersPerTeam: 500 };
 // Emails: to one address per hour, asked for from one network per hour, team invites per person per day, and in all per day.
 const MAIL = { address: 5, network: 20, invites: 100, all: 1000, atOnce: 20 };
 const ID = /^[A-Za-z0-9]{22}$/;
+const ROLES = ['member', 'manager', 'admin'];
 const RANK = { none: 0, view: 1, edit: 2, manage: 3 };
 export const best = (...roles) => roles.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'none');
 
@@ -150,7 +151,7 @@ export class Directory extends DurableObject {
         this.admin(a, me); this.run('UPDATE teams SET name = ? WHERE id = ?', text(body.name, 'a team name', 60), a); return;
       case 'DELETE teams':
         if (b === 'members' && c) return this.removeMember(a, c, me);
-        if (b === 'invites' && c) { this.admin(a, me); this.run('DELETE FROM invites WHERE token = ? AND team = ?', c, a); return; }
+        if (b === 'invites' && c) return this.cancelInvite(a, c, me);
         if (!b) return this.deleteTeam(a, me);
         break;
       case 'POST boards': if (b === 'claim') return this.claimBoard(a, me, body); break;
@@ -348,6 +349,12 @@ export class Directory extends DurableObject {
   // ---------- teams ----------
   member(team, me) { return this.one('SELECT role FROM members WHERE team = ? AND user = ?', String(team), me.id)?.role ?? stop(404, 'You are not in that team.'); }
   admin(team, me) { if (this.member(team, me) !== 'admin') stop(403, 'Only team admins can do that.'); }
+  /** Admins look after everyone. Managers look after plain members only, so they cannot raise anyone, themselves included, above that. */
+  mayManage(team, me, role) {
+    const mine = this.member(team, me);
+    if (mine !== 'admin' && !(mine === 'manager' && role === 'member')) stop(403, mine === 'manager' ? 'Managers can only do that for members. Ask a team admin.' : 'Only team admins and managers can do that.');
+    return mine;
+  }
   createTeam(me, body) {
     if (this.all('SELECT 1 FROM members WHERE user = ?', me.id).length >= LIMITS.teamsPerPerson) stop(400, 'You are in too many teams to add another.');
     const id = randomId(), name = text(body.name, 'a team name', 60), now = Date.now();
@@ -365,27 +372,34 @@ export class Directory extends DurableObject {
     return {
       ...this.one('SELECT id, name FROM teams WHERE id = ?', id), role, boards,
       members: this.all('SELECT u.id, u.name, u.email, m.role, m.joined FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE', id),
-      invites: role === 'admin' ? this.all('SELECT token, role, email, expires FROM invites WHERE team = ? AND expires > ? ORDER BY expires', id, Date.now()) : [],
+      // A link is as good as the role it gives, so managers do not see the ones for managers and admins.
+      invites: role === 'member' ? [] : this.all('SELECT token, role, email, expires FROM invites WHERE team = ? AND expires > ? ORDER BY expires', id, Date.now()).filter((i) => role === 'admin' || i.role === 'member'),
     };
   }
   makeInvite(team, me, body) {
-    this.admin(team, me);
-    const role = oneOf(body.role, ['member', 'admin']), token = randomId(), now = Date.now();
+    const role = oneOf(body.role, ROLES), token = randomId(), now = Date.now();
+    this.mayManage(team, me, role);
     this.run('DELETE FROM invites WHERE expires < ?', now);
     if (this.all('SELECT 1 FROM invites WHERE team = ? AND email IS NULL', team).length >= 50) stop(400, 'There are too many open invite links. Turn some off first.');
     this.run('INSERT INTO invites (token, team, role, by, expires) VALUES (?, ?, ?, ?, ?)', token, team, role, me.id, now + INVITE_DAYS * DAY);
     return { token, role, expires: now + INVITE_DAYS * DAY };
   }
+  cancelInvite(team, token, me) {
+    const i = this.one('SELECT role FROM invites WHERE token = ? AND team = ?', token, team);
+    this.mayManage(team, me, i?.role ?? 'member');
+    if (i) this.run('DELETE FROM invites WHERE token = ?', token);
+  }
   async mailInvites(team, me, body, url) {
-    this.admin(team, me);
+    const role = oneOf(body.role, ROLES), mine = this.mayManage(team, me, role);
     if (!mailReady(this.env)) stop(400, 'This site does not send email. Make an invite link instead.');
     if (!me.verified) stop(403, 'Confirm your own email first, under Your account.');
-    const role = oneOf(body.role, ['member', 'admin']), to = [...new Set((Array.isArray(body.emails) ? body.emails : []).map(email))];
+    const to = [...new Set((Array.isArray(body.emails) ? body.emails : []).map(email))];
     if (!to.length || to.length > MAIL.atOnce) stop(400, `Enter between 1 and ${MAIL.atOnce} email addresses.`);
     const name = this.one('SELECT name FROM teams WHERE id = ?', team).name, sent = [], failed = [];
     for (const address of to) {
       try {
         if (this.one('SELECT 1 FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? AND u.email = ?', team, address)) stop(409, 'Already in this team.');
+        if (mine !== 'admin' && this.one("SELECT 1 FROM invites WHERE team = ? AND email = ? AND role != 'member' AND expires > ?", team, address, Date.now())) stop(409, 'An admin has already invited them.');
         this.mayMail(address, null, me.id);
         const token = randomId(43), hash = await sha(token), now = Date.now();
         this.run('INSERT INTO invites (token, team, role, by, expires, email) VALUES (?, ?, ?, ?, ?, ?)', hash, team, role, me.id, now + INVITE_DAYS * DAY, address);
@@ -418,17 +432,17 @@ export class Directory extends DurableObject {
   }
   setMember(team, user, me, body) {
     this.admin(team, me);
-    const role = oneOf(body.role, ['member', 'admin']);
-    if (role === 'member' && this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first.');
+    const role = oneOf(body.role, ROLES);
+    if (role !== 'admin' && this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first.');
     this.run('UPDATE members SET role = ? WHERE team = ? AND user = ?', role, team, user);
   }
   async removeMember(team, user, me) {
     const leaving = user === me.id;
-    if (leaving) this.member(team, me); else this.admin(team, me);
-    if (!this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', team, user)) stop(404, 'They are not in this team.');
+    const target = this.one('SELECT role FROM members WHERE team = ? AND user = ?', team, user), mine = leaving ? this.member(team, me) : this.mayManage(team, me, target?.role ?? 'member');
+    if (!target) stop(404, 'They are not in this team.');
     if (this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first, or delete the team.');
     // Their boards stay with the team: an admin takes them over.
-    const heir = leaving ? this.one("SELECT user FROM members WHERE team = ? AND role = 'admin' AND user != ? ORDER BY joined LIMIT 1", team, user).user : me.id;
+    const heir = leaving || mine !== 'admin' ? this.one("SELECT user FROM members WHERE team = ? AND role = 'admin' AND user != ? ORDER BY joined LIMIT 1", team, user).user : me.id;
     const affected = [...new Set([...this.visitedBy(user, team), ...this.all('SELECT id FROM boards WHERE team = ? AND owner = ?', team, user).map((r) => r.id)])];
     this.tx(() => {
       this.run('DELETE FROM members WHERE team = ? AND user = ?', team, user);

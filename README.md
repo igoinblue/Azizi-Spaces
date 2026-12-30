@@ -18,7 +18,7 @@ The last command prints your address, such as `https://azizi-spaces.<your-subdom
 
 To use your own domain, add it to the same Cloudflare account (one bought there already is), put it in the `routes` line in `wrangler.jsonc`, uncomment that line, and deploy. `example.com` and `boards.example.com` both work. If the domain already has a CNAME record under that exact name, delete it first. You can switch from the `workers.dev` address later and keep everything, as long as `name` stays the same, but links people already have stop working.
 
-**Open that address right away and create your account.** The first account runs the site. After that, new people need an invite link from a team admin. To let anyone sign up, set `SIGNUP` to `open` in `wrangler.jsonc` and deploy again.
+**Open that address right away and create your account.** The first account runs the site. After that, new people need an invite from a team admin or manager. To let anyone sign up, set `SIGNUP` to `open` in `wrangler.jsonc` and deploy again.
 
 ## Name, logo and colors
 
@@ -29,11 +29,12 @@ The name and colors are in `client/brand.js`. The logo and tab icon are `client/
 | Who | What they can do |
 | --- | --- |
 | Team admin | Invite and remove people, change roles, rename or delete the team |
+| Team manager | Everything a member can, plus invite people as members and remove members |
 | Team member | Create boards, and open boards shared with the team |
 | Board owner | Choose who can open the board, move it to another team, delete it |
 | Guest with a link | View or edit one board without an account, if its owner allows that |
 
-A new board can be edited by its team. A private board is hidden from everyone else, team admins included. When someone leaves or is removed, an admin takes over their boards, private ones too. Deleted boards stay in the trash for 30 days.
+A new board can be edited by its team. A private board is hidden from everyone else, team admins and managers included. When someone leaves or is removed, an admin takes over their boards, private ones too. Deleted boards stay in the trash for 30 days.
 
 The server checks access on every live connection and image, and a change takes effect at once for people who have the board open.
 
@@ -41,7 +42,7 @@ Boards made with the earlier version, before accounts, keep working for anyone w
 
 ## Sign-in
 
-Email and password work with no setup. Until you set up email (next section), the site does not check that an address belongs to the person who typed it, and team admins send invite links themselves. If someone forgets their password, the person who runs the site makes a one-time reset link under Your account. That keeps working after email is set up.
+Email and password work with no setup. Until you set up email (next section), the site does not check that an address belongs to the person who typed it, and people send team invite links themselves. If someone forgets their password, the person who runs the site makes a one-time reset link under Your account. That keeps working after email is set up.
 
 To add a "Continue with Google" button, which is free:
 
