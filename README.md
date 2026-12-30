@@ -16,6 +16,8 @@ npm run deploy
 
 The last command prints your address, such as `https://azizi-spaces.<your-subdomain>.workers.dev`. That name is `name` in `wrangler.jsonc`. Settle it before the first deploy: changing it later makes a new, empty site.
 
+To use your own domain, add it to the same Cloudflare account (one bought there already is), put it in the `routes` line in `wrangler.jsonc`, uncomment that line, and deploy. `example.com` and `boards.example.com` both work. If the domain already has a CNAME record under that exact name, delete it first. You can switch from the `workers.dev` address later and keep everything, as long as `name` stays the same, but links people already have stop working.
+
 **Open that address right away and create your account.** The first account runs the site. After that, new people need an invite link from a team admin. To let anyone sign up, set `SIGNUP` to `open` in `wrangler.jsonc` and deploy again.
 
 ## Name, logo and colors

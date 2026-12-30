@@ -13,6 +13,10 @@
   "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "Board" }, { "name": "DIRECTORY", "class_name": "Directory" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Board"] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }],
 
+  // Your own domain, once it is active in the same Cloudflare account. The site
+  // then answers only there. Cloudflare adds the DNS record and certificate.
+  // "routes": [{ "pattern": "example.com", "custom_domain": true }], "workers_dev": false,
+
   // "invite": new accounts need an invite link (the first account does not).
   // "open": anyone can create an account.
   // "EMAIL_FROM": the address emails come from, such as "hello@example.com", on
