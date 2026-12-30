@@ -2,8 +2,11 @@ export class ApiError extends Error { constructor(status, body) { super(body?.er
 
 export async function api(method, path, body) {
   let res;
-  try { res = await fetch(`/api/${path}`, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); }
-  catch { throw new ApiError(0, { error: 'Could not reach the server. Check your connection.' }); }
+  try { res = await fetch(`/api/${path}`, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) }); }
+  catch (e) {
+    if (e.name === 'TimeoutError') throw new ApiError(0, { error: 'The server took too long to answer. Try again.' });
+    throw new ApiError(0, { error: 'Could not reach the server. Check your connection.' });
+  }
   const out = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, out);
   return out;

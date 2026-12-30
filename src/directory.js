@@ -102,7 +102,12 @@ export class Directory extends DurableObject {
     if (title) this.run('UPDATE boards SET title = ?, updated = ? WHERE id = ?', title, Date.now(), boardId);
     else this.run('UPDATE boards SET updated = ? WHERE id = ?', Date.now(), boardId);
   }
-  recheck(ids, dropUser) { return Promise.all(ids.map((id) => this.boardObject(id).recheck(dropUser).catch(() => {}))); }
+  /** Applies new access to people already on these boards. Waits a moment at most: a board that is slow to wake must not hold up the answer, and carries on by itself. */
+  recheck(ids, dropUser) {
+    const all = Promise.all(ids.map((id) => this.boardObject(id).recheck(dropUser).catch(() => {})));
+    this.ctx.waitUntil(all);
+    return Promise.race([all, new Promise((done) => setTimeout(done, 1500))]);
+  }
   visitedBy(user, team) {
     return this.all(`SELECT v.board FROM visits v JOIN boards b ON b.id = v.board WHERE v.user = ? AND v.at > ? ${team ? 'AND b.team = ?' : ''}`, ...[user, Date.now() - 7 * DAY, team].filter((x) => x !== undefined)).map((r) => r.board);
   }

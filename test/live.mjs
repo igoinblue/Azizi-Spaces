@@ -89,6 +89,12 @@ await phone.goto(a.url()); await until('opens on a phone', () => live(phone)); a
 const had = (await all(phone)).length; await phone.tap('[aria-label^="Pink"]'); await phone.touchscreen.tap(190, 560); await until('sticky note by touch', async () => (await all(phone)).length > had); await phone.screenshot({ path: 'test/shots/phone.png' });
 
 await a.click('text="Share"'); await a.selectOption('[aria-label="Link access"]', 'view'); await until('guest drops to view only', () => phone.evaluate(() => window.board.api.getAppState().viewModeEnabled));
+// A slow or silent server: the popup shows the choice at once and stays usable.
+let answer; const later = new Promise((done) => { answer = done; }); await a.route(/\/api\/boards\/[^/]+$/, async (r) => { await later; await r.continue(); });
+await a.selectOption('[aria-label="Link access"]', 'edit'); await a.waitForSelector('text=Saving…'); assert.equal(await a.inputValue('[aria-label="Link access"]'), 'edit'); assert.ok(await a.isEnabled('[aria-label="Link access"]'));
+await a.selectOption('[aria-label="Link access"]', 'view'); answer();
+await a.waitForSelector('text=Saving…', { state: 'detached' }); assert.equal(await a.inputValue('[aria-label="Link access"]'), 'view'); await a.unroute(/\/api\/boards\/[^/]+$/); await a.route(/\/api\/boards\/[^/]+$/, (r) => (r.request().method() === 'PATCH' ? r.abort() : r.continue()));
+await a.selectOption('[aria-label="Link access"]', 'edit'); await a.waitForSelector('text=That was not saved'); await a.waitForFunction(() => document.querySelector('[aria-label="Link access"]').value === 'view'); await a.unroute(/\/api\/boards\/[^/]+$/); console.log('ok   sharing stays usable while saving, and says when it fails');
 await a.selectOption('[aria-label="Link access"]', 'none'); await phone.waitForSelector('text=Sign in to open this board'); console.log('ok   guest is cut off when link sharing ends');
 await a.selectOption('[aria-label="Team access"]', 'none'); await b.waitForSelector('text=You do not have access'); await a.selectOption('[aria-label="Team access"]', 'edit'); await a.click('[aria-label=Close]'); console.log('ok   private board closes for a teammate');
 
@@ -101,5 +107,5 @@ await b.waitForSelector('text=You do not have access'); await a.click('nav >> te
 await b.goto(`${base}/account`); await b.click('text=Sign out'); await b.waitForURL(/signin/); await fillIn(b, { email: 'ben@example.com', password: 'wrong password here' }); await b.click('button:text("Sign in")'); await b.waitForSelector('text=do not match');
 await b.fill('#password', 'another long password'); await b.click('button:text("Sign in")'); await b.waitForSelector('text=Launch plan'); console.log('ok   sign out and back in');
 await browser.close();
-assert.deepEqual(errors.filter((e) => !/40[134] \(/.test(e)), []); // refusals above are expected
+assert.deepEqual(errors.filter((e) => !/40[134] \(|ERR_FAILED/.test(e)), []); // refusals above are expected
 console.log('all good'); stop(); process.exit();
