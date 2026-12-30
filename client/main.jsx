@@ -9,7 +9,7 @@ import { prefs } from './ui.js';
 
 const root = createRoot(document.getElementById('app')), [, page = '', arg = '', sub = ''] = location.pathname.split('/');
 document.title = brand.name;
-for (const k of ['primary', 'tint', 'ink', 'panel']) document.documentElement.style.setProperty(`--${k}`, brand[k]);
+for (const k of ['logo', 'primary', 'tint', 'ink', 'panel']) document.documentElement.style.setProperty(`--${k}`, brand[k]);
 
 async function start() {
   const board = page === 'b' && /^[A-Za-z0-9]{22}$/.test(arg);

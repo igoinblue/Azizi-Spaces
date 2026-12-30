@@ -5,7 +5,7 @@ import { Excalidraw, MainMenu, Footer, convertToExcalidrawElements, CaptureUpdat
 import '@excalidraw/excalidraw/index.css';
 import { Sync } from './sync.js';
 import { brand } from './brand.js';
-import { Brand } from './kit.jsx';
+import { Brand, Logo } from './kit.jsx';
 import { Share } from './share.jsx';
 import { fileId } from './images.js';
 import { FramePanel, ImagePanel, PlanEditor, Popup, TableEditor, TableHandles, useParts } from './tools.jsx';
@@ -111,7 +111,7 @@ function Board({ id, home }) {
         onPointerUpdate={(p) => sync.pointer(p)} onPointerDown={(tool, down) => { press(tool, down); place(tool, down); }}
         renderTopRightUI={() => (phone ? null :
           <div className="top">
-            <a className="logo" href="/" aria-label={brand.name} title={brand.name}><img src="/logo.svg" alt="" /></a>
+            <a className="logo" href="/" aria-label={brand.name} title={brand.name}><Logo /><Logo bars /></a>
             <span className={`state${state.status === 'offline' ? ' bad' : ''}`} role="status">{viewing && state.status === 'live' ? 'View only' : words}</span>
             <Title fixed={viewing} title={state.title} onRename={(t) => sync.setTitle(t)} />
             <button className="share" onClick={share}>Share</button>

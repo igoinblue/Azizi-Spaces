@@ -22,7 +22,7 @@ To use your own domain, add it to the same Cloudflare account (one bought there 
 
 ## Name, logo and colors
 
-The name and colors are in `client/brand.js`. The logo and tab icon are `client/public/logo.svg`. Change them and deploy again.
+The name and colors are in `client/brand.js`. The logo's shapes are in `client/logo.js`, and the tab icon, phone icon and email picture are in `client/public`. Change them and deploy again. The Azizi logo belongs to Azizi Developments: use your own if you copy this project.
 
 ## Teams and sharing
 

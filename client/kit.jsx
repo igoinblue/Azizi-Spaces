@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { brand } from './brand.js';
+import { BARS, BARS_WIDTH, LETTERS, SIZE } from './logo.js';
 import { toast } from './ui.js';
 
 export function Dialog({ title, onClose, children, wide }) {
@@ -32,7 +33,9 @@ export function CopyLink({ url, done = 'Link copied.' }) {
   return <div className="copy"><input readOnly value={url} aria-label="Link" onFocus={(e) => e.target.select()} /><button className="primary" onClick={() => copy(url, done)}>Copy link</button></div>;
 }
 
-export const Brand = () => <a className="brand" href="/"><img src="/logo.svg" alt="" />{brand.name}</a>;
+/** In the color of the text around it, so it is light on dark. `bars` leaves out the letters. */
+export const Logo = ({ bars }) => <svg className="mark" viewBox={`0 0 ${bars ? BARS_WIDTH : SIZE[0]} ${SIZE[1]}`} aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d={bars ? BARS : BARS + LETTERS} /></svg>;
+export const Brand = () => <a className="brand" href="/" aria-label={brand.name}><Logo /><span>{brand.beside}</span></a>;
 export const Avatar = ({ name }) => { let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)) % 360; return <span className="avatar" style={{ background: `hsl(${h} 55% 82%)` }} aria-hidden="true">{[...name][0]?.toUpperCase()}</span>; };
 
 export function when(t) {

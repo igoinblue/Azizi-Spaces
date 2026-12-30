@@ -46,8 +46,10 @@ select { font: inherit; color: inherit; background: #fff; border: 1px solid #a9b
 .line { border: 1px solid #a9b4b1; background: #fff; } .line:hover { background: #f1f3f2; }
 .link { padding: 0; color: var(--sel); text-decoration: underline; }
 .err { color: #b32626; margin: 0 0 14px; } .small { font-size: 14px; margin: 8px 0 0 !important; } .hide { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-.brand img { width: 1.5em; height: 1.5em; margin-right: .5em; vertical-align: -.36em; } .logo { flex: none; display: grid; } .logo img { width: 34px; height: 34px; }
-.brand { color: var(--ink); font-weight: 700; font-size: 19px; text-decoration: none; }
+.mark { display: block; height: 1em; width: auto; flex: none; }
+.top .logo { flex: none; padding: 0 6px; color: var(--logo); font-size: 18px; } .theme--dark .top .logo { color: #f1f3f2; } .logo .mark + .mark { display: none; }
+@media (max-width: 1420px) { .logo .mark { display: none; } .logo .mark + .mark { display: block; } }
+.brand { display: inline-flex; align-items: center; gap: .5em; color: var(--logo); font-weight: 600; font-size: 20px; line-height: 1; text-decoration: none; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; font-size: 14px; flex: none; }
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; } .who > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 
