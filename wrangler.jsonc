@@ -15,13 +15,13 @@
 
   // Your own domain, once it is active in the same Cloudflare account. The site
   // then answers only there. Cloudflare adds the DNS record and certificate.
-  // "routes": [{ "pattern": "example.com", "custom_domain": true }], "workers_dev": false,
+  "routes": [{ "pattern": "spaces.azizidevelopments.net", "custom_domain": true }], "workers_dev": false,
 
   // "invite": new accounts need an invite link (the first account does not).
   // "open": anyone can create an account.
   // "EMAIL_FROM": the address emails come from, such as "hello@example.com", on
   // a domain you own. Empty means the site sends no email. See "Email" in README.md.
-  "vars": { "SIGNUP": "invite", "EMAIL_FROM": "" }
+  "vars": { "SIGNUP": "invite", "EMAIL_FROM": "hello@azizidevelopments.net" }
 
   // Only to send through Cloudflare instead of Resend (needs the paid plan):
   // , "send_email": [{ "name": "EMAIL" }]
