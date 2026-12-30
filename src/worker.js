@@ -46,6 +46,7 @@ function refuse(code, reason) {
 /** The photo as it was added, for Download. Boards themselves only load the light copy. */
 async function originalPhoto(request, env, { directory, board, id, file, role }) {
   const { method } = request, key = `${id}/${file}/original`;
+  if (role === 'view') return json({ error: 'view only' }, 403); // originals can hold hidden details, such as where a photo was taken
   if (method === 'GET' || method === 'HEAD') {
     const about = await board.aboutOriginal(file);
     if (!about) return method === 'HEAD' ? new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } }) : json({ error: 'not found' }, 404);
@@ -56,7 +57,6 @@ async function originalPhoto(request, env, { directory, board, id, file, role })
     return body ? imageResponse(body.pipeThrough(new FixedLengthStream(about.size)), about.type, headers) : json({ error: 'not found' }, 404);
   }
   if (method !== 'PUT') return json({ error: 'not allowed' }, 405);
-  if (role === 'view') return json({ error: 'view only' }, 403);
   const type = request.headers.get('content-type'), size = Number(request.headers.get('content-length'));
   if (!IMAGE_TYPES.has(type)) return json({ error: 'not an image' }, 415);
   if (!(size > 0) || !request.body) return json({ error: 'empty' }, 411);
