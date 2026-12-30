@@ -1,3 +1,4 @@
+import { LOOK } from './rules.js';
 import { DurableObject } from 'cloudflare:workers';
 import { letters, mailReady, send } from './mail.js';
 
@@ -44,6 +45,7 @@ export class Directory extends DurableObject {
     this.sql = ctx.storage.sql;
     this.tries = new Map(); // failed sign-ins, kept in memory only
     this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS looks (user TEXT PRIMARY KEY, look TEXT NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, pass TEXT, salt TEXT, google TEXT UNIQUE, owner INTEGER NOT NULL DEFAULT 0, created INTEGER) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT NOT NULL, expires INTEGER) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS resets (hash TEXT PRIMARY KEY, user TEXT NOT NULL, expires INTEGER) WITHOUT ROWID;
@@ -218,7 +220,7 @@ export class Directory extends DurableObject {
     const org = this.org();
     return {
       org: org && me && this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', org, me.id) ? { id: org, name: this.one('SELECT name FROM teams WHERE id = ?', org).name } : undefined,
-      me: me && { ...me, owner: !!me.owner, google: !!me.google, pass: !!me.pass, verified: !!me.verified, addTeams: this.mayAddTeams(me) }, mail: mailReady(this.env), mailProblem: me?.owner ? this.ctx.storage.kv.get('mailProblem') : undefined, google: !!(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET), signup: open || first ? 'open' : 'invite', first,
+      me: me && { ...me, look: JSON.parse(this.one('SELECT look FROM looks WHERE user = ?', me.id)?.look ?? 'null') ?? undefined, owner: !!me.owner, google: !!me.google, pass: !!me.pass, verified: !!me.verified, addTeams: this.mayAddTeams(me) }, mail: mailReady(this.env), mailProblem: me?.owner ? this.ctx.storage.kv.get('mailProblem') : undefined, google: !!(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET), signup: open || first ? 'open' : 'invite', first,
       teams: me ? this.all(`SELECT t.id, t.name, ${ROLE} AS role FROM members m JOIN teams t ON t.id = m.team WHERE m.user = ? ORDER BY t.id = ? DESC, t.name COLLATE NOCASE`, me.id, org ?? '') : [],
     };
   }
@@ -365,6 +367,7 @@ export class Directory extends DurableObject {
   }
   async updateMe(me, body) {
     if (body.name !== undefined) this.run('UPDATE users SET name = ? WHERE id = ?', text(body.name, 'your name', 40), me.id);
+    if (body.look !== undefined) this.run('INSERT OR REPLACE INTO looks (user, look) VALUES (?, ?)', me.id, JSON.stringify(Object.fromEntries(Object.entries(LOOK).map(([k, any]) => [k, oneOf(body.look?.[k], any)]))));
     if (body.key !== undefined) {
       this.slow(`pw ${me.id}`, 10, 15);
       const u = this.one('SELECT pass, salt FROM users WHERE id = ?', me.id);

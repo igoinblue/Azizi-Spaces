@@ -3,6 +3,10 @@ import { api, stretch } from './api.js';
 import { brand } from './brand.js';
 import { CopyLink, Brand, useAction } from './kit.jsx';
 import photo from './sign-in.webp';
+import { LOOK } from '../src/rules.js';
+import { Icon } from './icons.jsx';
+import { current, shade, wear } from './look.js';
+import { Shell } from './side.jsx';
 import { newName, sureToDelete } from './teams.jsx';
 import { toast } from './ui.js';
 
@@ -147,7 +151,7 @@ function AllTeams({ org }) {
   const rename = async (t) => { const name = await newName(t); if (name) run(async () => { await api('PATCH', `teams/${t.id}`, { name }); toast('Team renamed.'); await load(); }); };
   const erase = async (t) => { if (await sureToDelete(t)) run(async () => { await api('DELETE', `teams/${t.id}`); toast(`${t.name} was deleted.`); await load(); }); };
   return (
-    <section id="teams"><h2>All teams</h2><p>You run this site, so you are an admin of every team, and only you can delete one. Other people’s private boards stay hidden from you.</p><Err>{error}</Err>
+    <section className="card" id="teams"><h2>All teams</h2><p>You run this site, so you are an admin of every team, and only you can delete one. Other people’s private boards stay hidden from you.</p><Err>{error}</Err>
       {teams && <ul className="rows">{teams.map((t) => <li key={t.id}><span className="wrap"><strong>{t.name}</strong>{t.id === org?.id ? ' (organization)' : ''}<small className="sub">{t.admin ? `${t.admin}, ` : ''}{many(t.people, 'person')}, {many(t.boards, 'board')}</small></span><span className="nowrap"><button className="quiet" disabled={busy} aria-label={`Rename ${t.name}`} onClick={() => rename(t)}>Rename</button>{t.id !== org?.id && <button className="danger" disabled={busy} aria-label={`Delete ${t.name}`} onClick={() => erase(t)}>Delete</button>}</span></li>)}</ul>}
     </section>
   );
@@ -159,18 +163,38 @@ export function Account({ home }) {
   const savePass = (e) => { e.preventDefault(); const f = e.currentTarget, now = me.pass ? val(e, 'current') : '', next = val(e, 'next'); pass.run(async () => { long(next); await api('PATCH', 'me', { ...(me.pass ? { current: await stretch(me.email, now) } : {}), key: await stretch(me.email, next) }); f.reset(); toast('Password saved. Other devices are signed out.'); }); };
   const makeReset = (e) => { e.preventDefault(); const v = val(e, 'who'); reset.run(async () => { const r = await api('POST', 'reset-links', { email: v }); setLink({ name: r.name, url: `${location.origin}/reset/${r.token}` }); }); };
   return (
-    <main className="door wide"><Brand /><h1>Your account</h1><p>{me.email}{home.mail && me.verified ? ' (confirmed)' : ''}</p>
+    <Shell home={home} view="account"><div className="narrow"><header><h1>Your account</h1></header><p className="lead">{me.email}{home.mail && me.verified ? ' (confirmed)' : ''}</p>
       {home.mail && !me.verified && <div className="banner"><p role="status">{asked ? 'We sent you a link. Open it to confirm your email.' : 'Your email is not confirmed yet.'}{mail.error && <> <span className="err">{mail.error}</span></>}</p>{!asked && <button className="line" disabled={mail.busy} onClick={() => mail.run(async () => { await api('POST', 'confirm-email', {}); setAsked(true); })}>Send confirmation email</button>}</div>}
-      {home.mailProblem && <section><h2>Emails are not going out</h2><p>The last one failed on {new Date(home.mailProblem.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. The email service said: {home.mailProblem.why}</p></section>}
-      <section><h2>Name</h2><form onSubmit={saveName}><Field label="Shown to people you work with" id="name" defaultValue={me.name} maxLength={40} /><Err>{name.error}</Err><button className="primary">Save name</button></form></section>
-      {home.google && <section><h2>Google</h2>{me.google ? <p>You can sign in with Google.</p> : <a className="google" href="/api/google/start">Connect Google</a>}</section>}
-      <section><h2>{me.pass ? 'Change password' : 'Add a password'}</h2><form onSubmit={savePass}><input type="hidden" autoComplete="username" value={me.email} readOnly />
+      {home.mailProblem && <section className="card"><h2>Emails are not going out</h2><p>The last one failed on {new Date(home.mailProblem.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. The email service said: {home.mailProblem.why}</p></section>}
+      <section className="card"><h2>Name</h2><form onSubmit={saveName}><Field label="Shown to people you work with" id="name" defaultValue={me.name} maxLength={40} /><Err>{name.error}</Err><button className="primary">Save name</button></form></section>
+      {home.google && <section className="card"><h2>Google</h2>{me.google ? <p>You can sign in with Google.</p> : <a className="google" href="/api/google/start">Connect Google</a>}</section>}
+      <section className="card"><h2>{me.pass ? 'Change password' : 'Add a password'}</h2><form onSubmit={savePass}><input type="hidden" autoComplete="username" value={me.email} readOnly />
         {me.pass && <Field label="Current password" id="current" type="password" autoComplete="current-password" />}<Field label="New password" id="next" type="password" autoComplete="new-password" hint="At least 10 characters." /><Err>{pass.error}</Err><button className="primary" disabled={pass.busy}>Save password</button></form></section>
       {me.owner && <AllTeams org={home.org} />}
-      {me.owner && <section><h2>Help someone who forgot their password</h2><p>You run this site, so you can make a link that lets one person choose a new password. It works once, for 24 hours. Send it only to them.</p>
+      {me.owner && <section className="card"><h2>Help someone who forgot their password</h2><p>You run this site, so you can make a link that lets one person choose a new password. It works once, for 24 hours. Send it only to them.</p>
         <form onSubmit={makeReset}><Field label="Their email" id="who" type="email" autoComplete="off" /><Err>{reset.error}</Err><button className="primary" disabled={reset.busy}>Make a reset link</button></form>
         {link && <><p>Reset link for {link.name}:</p><CopyLink url={link.url} /></>}</section>}
-      <section><button onClick={async () => { await api('POST', 'signout', {}); location.href = '/signin'; }}>Sign out</button></section>
-    </main>
+      <section className="card"><button onClick={async () => { await api('POST', 'signout', {}); location.href = '/signin'; }}>Sign out</button></section>
+    </div></Shell>
   );
 }
+
+const WORDS = { dark: 'Dark', light: 'Light', device: 'Same as my device', violet: 'Violet and white', iris: 'Violet', amber: 'Amber', white: 'White', ochre: 'Ochre', terracotta: 'Terracotta', sienna: 'Sienna', clay: 'Clay' };
+export function Settings({ home }) {
+  const [look, setLook] = useState(current), [, setTurn] = useState(0);
+  useEffect(() => { const q = matchMedia('(prefers-color-scheme: light)'), f = () => setTurn((n) => n + 1); q.addEventListener('change', f); return () => q.removeEventListener('change', f); }, []);
+  const mode = shade(look);
+  // Shows at once and is saved in turn, so the last choice is the one that stays.
+  const choose = (k, v) => { const next = { ...look, [k]: v }; setLook(next); wear(next); saving = saving.then(() => api('PATCH', 'me', { look: next })).catch((e) => toast(`That was not saved. ${e.message}`)); };
+  return (
+    <Shell home={home} view="settings"><div className="narrow">
+      <header><h1>Settings</h1></header>
+      <section className="card"><h2>Color scheme</h2><p>Only you see this. It follows you to every device you sign in on.</p>
+        <fieldset className="modes"><legend>Light or dark</legend>{LOOK.mode.map((m) => <label key={m}><input type="radio" name="mode" checked={look.mode === m} onChange={() => choose('mode', m)} /><span><Icon name={m} />{WORDS[m]}</span></label>)}</fieldset>
+        <fieldset className="accents"><legend>Accent</legend>{LOOK[mode].map((a) => <label key={a}><input type="radio" name="accent" checked={look[mode] === a} onChange={() => choose(mode, a)} /><span><i data-swatch={a} />{WORDS[a]}</span></label>)}</fieldset>
+        <p className="hint">Light and dark each remember their own accent. Boards have their own light and dark switch, in the menu on the board.</p>
+      </section>
+    </div></Shell>
+  );
+}
+let saving = Promise.resolve();

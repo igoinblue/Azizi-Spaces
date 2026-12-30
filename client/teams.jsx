@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
-import { Avatar, Brand, CopyLink, Dialog, useAction, when } from './kit.jsx';
+import { Icon } from './icons.jsx';
+import { Avatar, CopyLink, Dialog, useAction, when } from './kit.jsx';
 import { coverOf } from './images.js';
+import { Shell, VIEWS } from './side.jsx';
 import { ask, prefs, toast } from './ui.js';
 
 const ROLES = [['member', 'Member'], ['manager', 'Manager'], ['admin', 'Admin']];
 const roleName = (role) => ROLES.find(([r]) => r === role)[1];
-const VIEWS = [['all', 'All boards'], ['recent', 'Recent'], ['starred', 'Starred'], ['trash', 'Trash']];
 // How the list can be sorted, and the date each way shows.
 const SORTS = [['updated', 'Last updated', 'Last edited'], ['opened', 'Last opened', 'Last opened'], ['title', 'Name', 'Last edited'], ['created', 'Date created', 'Created']];
-const access = (b) => (b.link !== 'none' ? 'Anyone with the link' : b.team !== 'none' ? (b.team === 'view' ? 'Team can view' : 'Team can edit') : 'Private');
+const Access = ({ b }) => (b.link !== 'none' ? <span className="tag open"><Icon name="link" />Anyone with the link</span> : b.team !== 'none' ? <span className="tag">{b.team === 'view' ? 'Team can view' : 'Team can edit'}</span> : <span className="tag"><Icon name="lock" />Private</span>);
 
 export function Teams({ home, teamId, view }) {
   const [team, setTeam] = useState(null), [bad, setBad] = useState(''), [find, setFind] = useState(''), [menu, setMenu] = useState(null), [sort, setSort] = useState(() => SORTS.find(([k]) => k === prefs.get('sort', null)) ?? SORTS[0]), { busy, run, error } = useAction();
@@ -32,7 +33,6 @@ export function Teams({ home, teamId, view }) {
     input.onchange = async () => { try { setCover(b, await coverOf(input.files[0])); } catch (e) { toast(e.message); } }; input.click();
   };
   const create = (kind) => run(async () => { const { id } = await api('POST', `teams/${teamId}/boards`, { access: kind }); location.href = `/b/${id}`; });
-  const newTeam = async () => { const name = await ask({ title: 'Name the new team', input: '', ok: 'Create team' }); if (name) run(async () => { location.href = `/t/${(await api('POST', 'teams', { name })).id}`; }); };
   const renameTeam = async () => { const name = await newName(team); if (name) act(() => api('PATCH', `teams/${teamId}`, { name }), 'Team renamed.'); };
   const rename = async (b) => { setMenu(null); const title = await ask({ title: 'Rename board', input: b.title, ok: 'Rename' }); if (title) act(() => api('PATCH', `boards/${b.id}`, { title })); };
   const erase = async (b) => { setMenu(null); if (await ask({ title: `Delete “${b.title}” forever?`, text: 'Its contents and images are erased. This cannot be undone.', ok: 'Delete forever' })) act(() => api('DELETE', `boards/${b.id}`), 'Board deleted.'); };
@@ -45,10 +45,10 @@ export function Teams({ home, teamId, view }) {
   const runs = home.me.owner, others = home.teams.filter((t) => t.id !== teamId), dated = ['recent', 'trash'].includes(view) ? SORTS[0] : sort, day = (b) => when(b[dated[0] === 'title' ? 'updated' : dated[0]]), here = view === 'members' ? 'Members' : VIEWS.find(([v]) => v === view)?.[1];
   const row = (b) => (
     <tr key={b.id}>
-      <td className="star"><button className="quiet" aria-pressed={b.star} aria-label={b.star ? `Unstar ${b.title}` : `Star ${b.title}`} onClick={() => act(() => api('PATCH', `boards/${b.id}`, { star: !b.star }))} disabled={!!b.trashed}>{b.star ? '★' : '☆'}</button></td>
+      <td className="star"><button className="quiet" aria-pressed={b.star} aria-label={b.star ? `Unstar ${b.title}` : `Star ${b.title}`} onClick={() => act(() => api('PATCH', `boards/${b.id}`, { star: !b.star }))} disabled={!!b.trashed}><Icon name={b.star ? 'starfill' : 'starred'} /></button></td>
       <td className="name"><div className="titled"><Cover b={b} pick={!b.trashed && ['manage', 'edit'].includes(b.role) ? () => pickCover(b) : null} /><div>{b.trashed ? <strong>{b.title}</strong> : <a href={`/b/${b.id}`}>{b.title}</a>}<small>{b.mine ? 'You' : b.owner}, {day(b).toLowerCase()}</small></div></div></td>
-      <td className="opt">{b.mine ? 'You' : b.owner}</td><td className="opt">{b.trashed ? `Deleted ${when(b.trashed).toLowerCase()}` : day(b)}</td><td className="opt">{access(b)}</td>
-      <td className="menuwrap">{(b.trashed ? b.restore : runs || ['manage', 'edit'].includes(b.role)) && <button className="quiet" aria-label={`More for ${b.title}`} aria-expanded={menu === b.id} onClick={() => setMenu(menu === b.id ? null : b.id)}>•••</button>}
+      <td className="opt">{b.mine ? 'You' : b.owner}</td><td className="opt">{b.trashed ? `Deleted ${when(b.trashed).toLowerCase()}` : day(b)}</td><td className="opt"><Access b={b} /></td>
+      <td className="menuwrap">{(b.trashed ? b.restore : runs || ['manage', 'edit'].includes(b.role)) && <button className="quiet" aria-label={`More for ${b.title}`} aria-expanded={menu === b.id} onClick={() => setMenu(menu === b.id ? null : b.id)}><Icon name="more" /></button>}
         {menu === b.id && <div className="menu">{b.trashed ? <><button onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: false }), 'Board restored.')}>Restore</button>{runs && <button className="danger" onClick={() => erase(b)}>Delete forever</button>}</>
           : <>{['manage', 'edit'].includes(b.role) && <><button onClick={() => rename(b)}>Rename</button><button onClick={() => pickCover(b)}>{b.cover ? 'Change photo' : 'Add photo'}</button>{b.cover && <button onClick={() => setCover(b)}>Remove photo</button>}</>}{runs && others.map((t) => <button key={t.id} onClick={() => move(b, t)}>Move to {t.name}</button>)}{runs && <button className="danger" onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: true }), 'Moved to the trash for 30 days.')}>Move to trash</button>}</>}</div>}</td>
     </tr>
@@ -56,26 +56,17 @@ export function Teams({ home, teamId, view }) {
 
   if (bad) return <main className="door"><h1>You cannot open this team</h1><p>{bad}</p><p><a href="/" onClick={() => prefs.set('team', null)}>Go to your teams</a></p></main>;
   return (
-    <div className="shell">
-      <nav className="side" aria-label="Team">
-        <Brand />
-        <Switch home={home} teamId={teamId} name={team?.name} newTeam={newTeam} />
-        {team && mayRename(team, home.me) && <button className="rename" onClick={renameTeam}>Rename team</button>}
-        <div className="links">{VIEWS.map(([v, l]) => <a key={v} href={`/t/${teamId}${v === 'all' ? '' : `/${v}`}`} aria-current={view === v ? 'page' : undefined}>{l}</a>)}<a href={`/t/${teamId}/members`} aria-current={view === 'members' ? 'page' : undefined}>Members</a></div>
-        <a className="me" href="/account"><Avatar name={home.me.name} /><span>{home.me.name}</span></a>
-      </nav>
-      <main className="main">
+    <Shell home={home} view={view} teamId={teamId} name={team?.name} rename={team && mayRename(team, home.me) ? renameTeam : null}>
         {team && (view === 'members' ? <Members team={team} me={home.me} org={home.org} mail={home.mail} load={load} /> : <>
-          <header><h1>{here}</h1><div className="actions"><button className="line" disabled={busy} onClick={() => create('none')}>New private board</button><button className="primary" disabled={busy} onClick={() => create('edit')}>New board</button></div></header>
+          <header><h1>{here}</h1><div className="actions"><button className="line" disabled={busy} onClick={() => create('none')}><Icon name="lock" />New private board</button><button className="primary" disabled={busy} onClick={() => create('edit')}><Icon name="add" />New board</button></div></header>
           <OldBoards teamId={teamId} load={load} teamName={team.name} />
-          {(team.boards.length > 0) && <div className="find"><input className="search" type="search" id="find" placeholder="Search by board or owner" aria-label="Search boards" value={find} onChange={(e) => setFind(e.target.value)} />
+          <div className="card">{(team.boards.length > 0) && <div className="find"><span className="search"><Icon name="search" /><input type="search" id="find" placeholder="Search by board or owner" aria-label="Search boards" value={find} onChange={(e) => setFind(e.target.value)} /></span>
             {!['recent', 'trash'].includes(view) && <label>Sort by <select id="sort" value={sort[0]} onChange={(e) => { prefs.set('sort', e.target.value); setSort(SORTS.find(([k]) => k === e.target.value)); }}>{SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>}</div>}
           {view === 'trash' && !runs && boards.some((b) => !b.restore) && <p className="empty">Boards are erased 30 days after they are deleted. To get one back, ask the person who runs this site.</p>}
           {boards.length ? <table className="boards"><thead><tr><th><span className="hide">Star</span></th><th>Name</th><th className="opt">Owner</th><th className="opt">{view === 'trash' ? 'Deleted' : dated[2]}</th><th className="opt">Who can open it</th><th><span className="hide">More</span></th></tr></thead><tbody>{boards.map(row)}</tbody></table>
-            : <p className="empty">{find ? 'No boards match that.' : { all: `${team.name} has no boards yet. Make one, and everyone in the team can open it.`, recent: 'Boards you open show up here.', starred: 'Star a board to keep it here.', trash: runs ? 'The trash is empty. Boards you delete stay here for 30 days.' : 'The trash is empty. Only the person who runs this site can delete boards. If they delete one of yours, it stays here for 30 days.' }[view]}</p>}
+            : <p className="empty">{find ? 'No boards match that.' : { all: `${team.name} has no boards yet. Make one, and everyone in the team can open it.`, recent: 'Boards you open show up here.', starred: 'Star a board to keep it here.', trash: runs ? 'The trash is empty. Boards you delete stay here for 30 days.' : 'The trash is empty. Only the person who runs this site can delete boards. If they delete one of yours, it stays here for 30 days.' }[view]}</p>}</div>
         </>)}
-      </main>
-    </div>
+    </Shell>
   );
 }
 
@@ -83,34 +74,9 @@ export function Teams({ home, teamId, view }) {
 function Cover({ b, pick }) {
   const letter = [...b.title.trim()][0]?.toUpperCase();
   if (b.cover) { const img = <img src={`/api/boards/${b.id}/cover/${b.cover}`} alt="" loading="lazy" width="60" height="40" />; return b.trashed ? <span className="cover">{img}</span> : <a className="cover" href={`/b/${b.id}`} tabIndex={-1} aria-hidden="true">{img}</a>; }
-  return pick ? <button className="cover" aria-label={`Add a photo to ${b.title}`} title="Add photo" onClick={pick}><span>{letter}</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h3l1.2-2h5.6l1.2 2h3v10.5H3zM10 8v5M7.5 10.5h5" /></svg></button> : <span className="cover" aria-hidden="true"><span>{letter}</span></span>;
+  return pick ? <button className="cover" aria-label={`Add a photo to ${b.title}`} title="Add photo" onClick={pick}><span>{letter}</span><Icon name="photo" /></button> : <span className="cover" aria-hidden="true"><span>{letter}</span></span>;
 }
 const mayRename = (team, me) => team.role === 'admin' || me.owner || (team.orgRoles && team.role === 'manager');
-const Badge = ({ org, name }) => (org ? <span className="badge org"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 17V4.5L11 3v14M11 8h5v9M2.5 17h15M6.5 7.5h2M6.5 10.5h2M6.5 13.5h2" /></svg></span> : <span className="badge" aria-hidden="true">{[...name][0]?.toUpperCase()}</span>);
-
-/** Picks a team. The organization, if there is one, comes first and looks different. */
-function Switch({ home, teamId, name, newTeam }) {
-  const [open, setOpen] = useState(false), box = useRef(null), org = home.org?.id, named = (t) => (t.id === teamId && name ? name : t.name);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e) => { if (!box.current?.contains(e.target)) setOpen(false); };
-    const key = (e) => {
-      if (e.key === 'Escape') { setOpen(false); box.current.querySelector('#team').focus(); }
-      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!step) return;
-      const all = [...box.current.querySelectorAll('.teams a, .teams button')], at = all.indexOf(document.activeElement); e.preventDefault(); all[at < 0 ? 0 : (at + step + all.length) % all.length].focus();
-    };
-    addEventListener('pointerdown', away); addEventListener('focusin', away); addEventListener('keydown', key);
-    return () => { removeEventListener('pointerdown', away); removeEventListener('focusin', away); removeEventListener('keydown', key); };
-  }, [open]);
-  const here = home.teams.find((t) => t.id === teamId), item = (t) => <a key={t.id} href={`/t/${t.id}`} className={t.id === org ? 'org' : ''} aria-current={t.id === teamId ? 'true' : undefined}><Badge org={t.id === org} name={named(t)} /><span>{named(t)}{t.id === org && <small>Organization</small>}</span></a>;
-  return (
-    <div className="switch" ref={box}><span id="teamlabel">{teamId === org ? 'Organization' : 'Team'}</span>
-      <button id="team" className={teamId === org ? 'org' : ''} aria-expanded={open} aria-labelledby="teamlabel team" onClick={() => setOpen(!open)}>{here && <><Badge org={teamId === org} name={named(here)} /><span>{named(here)}</span></>}<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg></button>
-      {open && <div className="teams">{home.teams.filter((t) => t.id === org).map(item)}{org && home.teams.length > 1 && <p>Teams</p>}{home.teams.filter((t) => t.id !== org).map(item)}{home.me.addTeams && <button onClick={() => { setOpen(false); newTeam(); }}>New team…</button>}</div>}
-    </div>
-  );
-}
-
 /** Boards this browser opened before accounts existed can be brought into a team. */
 function OldBoards({ teamId, teamName, load }) {
   const [old, setOld] = useState(() => prefs.get('recent', [])), { busy, run } = useAction();
@@ -140,18 +106,18 @@ function Members({ team, me, org, mail, load }) {
   const stopOrg = async () => { if (await ask({ title: `Stop using ${team.name} as the organization?`, text: 'Nobody leaves any team. Each team goes back to the roles it had of its own.', ok: 'Stop using it' })) run(async () => { await api('POST', `teams/${team.id}/organization`, { off: true }); location.reload(); }); };
   return (
     <>
-      <header><h1>Members</h1>{manages('member') && <div className="actions"><button className="primary" onClick={() => setInviting(true)}>Invite people</button></div>}</header>
-      <table className="boards people"><thead><tr><th>Name</th><th className="opt">Email</th><th>Role</th><th><span className="hide">Remove</span></th></tr></thead><tbody>
+      <header><h1>Members</h1>{manages('member') && <div className="actions"><button className="primary" onClick={() => setInviting(true)}><Icon name="invite" />Invite people</button></div>}</header>
+      <div className="card"><table className="boards people"><thead><tr><th>Name</th><th className="opt">Email</th><th>Role</th><th><span className="hide">Remove</span></th></tr></thead><tbody>
         {team.members.map((m) => <tr key={m.id}><td className="name"><span className="who"><Avatar name={m.name} /><span>{m.name}{m.id === me.id ? ' (you)' : ''}<small>{m.email}</small></span></span></td><td className="opt">{m.email}</td>
           <td>{admin && !m.runs && !team.orgRoles ? <select aria-label={`Role for ${m.name}`} value={m.role} onChange={(e) => act(() => api('PATCH', `teams/${team.id}/members/${m.id}`, { role: e.target.value }), 'Role changed.')}>{ROLES.map(([r, l]) => <option key={r} value={r}>{l}</option>)}</select> : <>{roleName(m.role)}{team.orgRoles && !m.inOrg && <small className="sub">Not in {org?.name ?? 'the organization'}</small>}</>}</td>
           <td className="end">{m.runs ? null : m.id === me.id ? <button className="quiet" onClick={leave}>Leave</button> : manages(m.role) && <button className="quiet" onClick={() => remove(m)}>Remove</button>}</td></tr>)}
-      </tbody></table>
+      </tbody></table></div>
       <p className="empty">{team.isOrg ? 'This is the organization. The role someone has here counts in every team they are in, and decides who can add teams. Managers can add teams, rename them, and invite and remove members. Admins can also change roles. Nobody sees a team they are not in, or someone else’s private board. The person who runs this site is an admin of every team, and only they can delete one.'
         : team.orgRoles ? <>Roles come from {org ? <><a href={`/t/${org.id}/members`}>{org.name}</a>, where an admin can change them</> : 'the organization'}. Managers can rename this team, and invite and remove members. Nobody can open someone else’s private board.</>
           : 'Managers can invite and remove members. Admins can also change roles and rename the team. Neither can open someone else’s private board. The person who runs this site is an admin of every team, and only they can delete one.'}</p>
-      {team.outside.length > 0 && <section><h2>In a team, but not in {team.name}</h2><p className="note">They keep their teams and the roles they had there, and cannot add teams. Once you add them, the role you choose counts everywhere, and they can open boards shared with {team.name}.</p>
+      {team.outside.length > 0 && <section className="card"><h2>In a team, but not in {team.name}</h2><p className="note">They keep their teams and the roles they had there, and cannot add teams. Once you add them, the role you choose counts everywhere, and they can open boards shared with {team.name}.</p>
         <ul className="invites">{team.outside.map((p) => <Outsider key={p.id} p={p} add={(role) => act(() => api('POST', `teams/${team.id}/people`, { user: p.id, role }), `${p.name} was added.`)} />)}</ul></section>}
-      {team.invites.length > 0 && <section><h2>Open invites</h2><ul className="invites">{team.invites.map((i) => <li key={i.token}><span className="wrap">{i.email ? <><strong>{i.email}</strong> joins</> : 'Link. Joins'} as {i.role === 'admin' ? 'an admin' : `a ${i.role}`}. Works until {new Date(i.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.</span><span>{!i.email && <button className="quiet" onClick={() => navigator.clipboard.writeText(`${location.origin}/invite/${i.token}`).then(() => toast('Link copied.'))}>Copy</button>}<button className="quiet" onClick={() => act(() => api('DELETE', `teams/${team.id}/invites/${i.token}`), i.email ? 'Invite cancelled.' : 'Link turned off.')}>{i.email ? 'Cancel' : 'Turn off'}</button></span></li>)}</ul></section>}
+      {team.invites.length > 0 && <section className="card"><h2>Open invites</h2><ul className="invites">{team.invites.map((i) => <li key={i.token}><span className="wrap">{i.email ? <><strong>{i.email}</strong> joins</> : 'Link. Joins'} as {i.role === 'admin' ? 'an admin' : `a ${i.role}`}. Works until {new Date(i.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.</span><span>{!i.email && <button className="quiet" onClick={() => navigator.clipboard.writeText(`${location.origin}/invite/${i.token}`).then(() => toast('Link copied.'))}>Copy</button>}<button className="quiet" onClick={() => act(() => api('DELETE', `teams/${team.id}/invites/${i.token}`), i.email ? 'Invite cancelled.' : 'Link turned off.')}>{i.email ? 'Cancel' : 'Turn off'}</button></span></li>)}</ul></section>}
       {mayRename(team, me) && <section className="foot"><button className="line" onClick={rename}>Rename team</button>{me.owner && (team.isOrg ? <button className="line" onClick={stopOrg}>Stop using as the organization</button> : <button className="line" onClick={() => setChoosing(true)}>Make this the organization</button>)}{me.owner && !team.isOrg && <button className="danger" onClick={erase}>Delete team</button>}</section>}
       {choosing && <OrgDialog team={team} was={org} onClose={() => setChoosing(false)} />}
       {inviting && <InviteDialog team={team} org={org} mail={mail} onClose={() => { setInviting(false); load(); }} />}
