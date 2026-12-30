@@ -105,12 +105,31 @@ await shot(a, '4-schedule');
 const rowOf = async (p, name) => (await cellOf(p, name)).customData.plan, barOf = async (p, name) => { const { row } = await rowOf(p, name); return (await all(p)).find((e) => e.customData?.plan?.bar && e.customData.plan.row === row); };
 const group = (await cellOf(a, 'Handover')).groupIds[0], px = (await all(a)).find((e) => e.customData?.plan?.key === 'base').customData.plan.px;
 await clear(a); let bar = await screen(a, (await barOf(a, 'Marina lobby')).id); // drag a bar a week later
-await a.mouse.dblclick(bar.x + 20, bar.y + 15); await a.waitForTimeout(150);
-await a.mouse.move(bar.x + 20, bar.y + 15); await a.mouse.down(); await a.mouse.move(bar.x + 20 + 3, bar.y + 15); await a.mouse.move(bar.x + 20 + 7 * px, bar.y + 22, { steps: 6 }); await a.mouse.up();
+await pick(a, group); await a.waitForSelector('.plan-bar');
+await a.mouse.move(bar.x + 20, bar.y + 15); await a.mouse.down(); await a.mouse.move(bar.x + 20 + 7 * px, bar.y + 22, { steps: 6 }); await shot(a, '4b-schedule-bar'); await a.mouse.up();
 await until('dragging a bar changes its dates', async () => { const r = await rowOf(b, 'Marina lobby'); return r.start === '2027-01-18' && r.end === '2027-02-12' && same(); });
 bar = await screen(a, (await barOf(a, 'Marina lobby')).id);
-await drag(a, bar.x + bar.w + 4, bar.y + bar.h / 2, bar.x + bar.w + 8 + 7 * px, bar.y + bar.h / 2);
+await drag(a, bar.x + bar.w + 4, bar.y + bar.h / 2, bar.x + bar.w + 4 + 7 * px, bar.y + bar.h / 2);
 await until('stretching a bar changes its end', async () => { const r = await rowOf(b, 'Marina lobby'); return r.start === '2027-01-18' && r.end === '2027-02-19' && same(); });
+bar = await screen(a, (await barOf(a, 'Marina lobby')).id); await drag(a, bar.x - 4, bar.y + bar.h / 2, bar.x - 4 - 7 * px, bar.y + bar.h / 2);
+await until('or its start', async () => (await rowOf(b, 'Marina lobby')).start === '2027-01-11'); await a.keyboard.press('Control+z'); await until('one undo puts the bar back', async () => (await rowOf(b, 'Marina lobby')).start === '2027-01-18' && same());
+
+// The schedule as one thing: stretched one way at a time, and its parts sized on their own
+const shape = async (p) => { const e = (await all(p)).filter((x) => x.groupIds[0] === group), of = (k) => e.find((x) => x.customData?.plan?.key === k), rows = e.filter((x) => x.customData?.plan?.start).sort((x, y) => x.y - y.y); return { x: of('base').x, y: of('base').y, w: Math.round(of('base').width), h: Math.round(of('base').height), name: Math.round(rows[0].width), rows: rows.map((r) => Math.round(r.height)), font: rows.map((r) => e.find((t) => t.containerId === r.id).fontSize).join() }; };
+const s0 = await shape(a);
+await pull(a, 'Schedule width', -160, 0, '4c-schedule-width'); await until('pulling the side changes only the width', async () => { const s = await shape(b); return Math.abs(s.w - s0.w + 160) < 3 && s.h === s0.h && s.name === s0.name && s.font === s0.font && s.x === s0.x && s.y === s0.y; });
+const s1 = await shape(a);
+await pull(a, 'Schedule height', 0, 100); await until('pulling the bottom changes only the height', async () => { const s = await shape(b); return Math.abs(s.h - s0.h - 100) < 3 && s.w === s1.w && s.name === s0.name && s.font === s0.font && s.y === s0.y; });
+const s2 = await shape(a);
+await pull(a, 'Width of the names', 40, 0); await until('the names can be made wider', async () => { const s = await shape(b); return s.name === s0.name + 40 && s.h === s2.h && s.w === s2.w + 40; });
+{ const h = await a.locator('.ruler[aria-label="Height of row 2"]').boundingBox(); await drag(a, h.x + 60, h.y + h.height / 2, h.x + 60, h.y + h.height / 2 + 30); await until('and one row taller', async () => { const s = await shape(b); return s.rows[1] === s2.rows[1] + 30 && s.rows[0] === s2.rows[0]; }); }
+{ const s3 = await shape(a), h = await a.locator('.ruler[aria-label="Width of the dates"]').first().boundingBox(); await drag(a, h.x + h.width / 2, h.y + 20, h.x + h.width / 2 + 10, h.y + 20); await until('and the date columns wider', async () => { const s = await shape(b); return s.w > s3.w + 60 && s.name === s3.name && s.h === s3.h && same(); }); }
+await shot(a, '4d-schedule-sized'); const s4 = await shape(a);
+{ const b0 = await screen(a, (await cellOf(a, 'Handover')).id); await drag(a, b0.x + 60, b0.y + b0.h / 2, b0.x + 90, b0.y + b0.h / 2 + 40); await until('it moves as one', async () => { const s = await shape(b); return Math.round(s.x - s4.x) === 30 && Math.round(s.y - s4.y) === 40 && s.w === s4.w && same(); });
+  const b1 = await screen(a, (await cellOf(a, 'Handover')).id); await a.mouse.dblclick(b1.x + 60, b1.y + b1.h / 2); await a.waitForSelector('text="Edit schedule"'); assert.equal(await a.inputValue('[aria-label="Name of project 1"]'), 'Marina lobby'); await a.fill('[aria-label="End of Handover"]', '2027-04-30'); await a.click('.editor >> text="Save"'); }
+await until('a double click opens it, and its size is kept', async () => { const s = await shape(b); return (await rowOf(b, 'Handover')).end === '2027-04-30' && Math.abs(s.w - s4.w) < 2 && s.h === s4.h && s.name === s4.name && same(); });
+await a.click('.parts >> text="Duplicate"'); await until('duplicate', async () => (await all(b)).filter((e) => e.customData?.plan?.key === 'base').length === 2); await a.click('.parts >> text="Delete"'); await until('and delete', async () => (await all(b)).filter((e) => e.customData?.plan?.key === 'base').length === 1 && same());
+
 await clear(a); await pick(a, group); await pick(b, group); await a.click('text=Edit schedule'); await b.click('text=Edit schedule');
 await a.fill('[aria-label="End of Creek tower"]', '2028-06-30'); await b.fill('[aria-label="Name of project 4"]', 'Final handover'); await b.click('[aria-label="Remove Show apartment"]');
 await a.click('.editor >> text="Save"'); await until('first edit arrives', async () => (await rowOf(b, 'Creek tower')).end === '2028-06-30'); await b.click('.editor >> text="Save"');

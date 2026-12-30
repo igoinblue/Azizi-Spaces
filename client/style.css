@@ -91,9 +91,8 @@ textarea { font: inherit; color: inherit; width: 100%; padding: 10px 12px; borde
 @media (max-width: 760px) { .rename { grid-column: 1 / -1; grid-row: 3; margin: -6px 0 0 10px; } .links { grid-row: 4; } }
 
 /* Tables, schedules and frames */
-.parts { position: fixed; z-index: 3; bottom: 72px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 6px 10px; background: #fff; color: #1a2523; border-radius: 10px; box-shadow: 0 0 0 1px rgba(28,43,42,.12), 0 4px 14px rgba(28,43,42,.12); font-size: 14px; white-space: nowrap; }
-.parts.phone { bottom: 134px; flex-wrap: wrap; justify-content: center; gap: 6px 12px; max-width: calc(100vw - 16px); width: max-content; }
-.parts > button { padding: 6px 12px; font-weight: 600; color: var(--sel); } .parts > button:hover { background: var(--panel); }
+.parts { position: fixed; z-index: 3; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 14px; max-width: calc(100vw - 16px); width: max-content; padding: 6px 10px; background: #fff; color: #1a2523; border-radius: 10px; box-shadow: 0 0 0 1px rgba(28,43,42,.12), 0 4px 14px rgba(28,43,42,.12); font-size: 14px; white-space: nowrap; }
+.parts > button { padding: 6px 12px; font-weight: 600; color: var(--sel); } .parts > button:hover { background: var(--panel); } .parts > .plain { color: inherit; font-weight: 500; margin-left: -10px; }
 .parts label { display: flex; align-items: center; gap: 8px; } .parts input[type=range] { width: 120px; accent-color: var(--sel); } .parts input[type=number] { width: 60px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
 .colors { display: inline-flex; align-items: center; gap: 5px; } .colors button { width: 24px; height: 24px; padding: 0; border-radius: 5px; border: 1px solid rgba(28,43,42,.25); } .colors button[aria-pressed=true] { outline: 2px solid var(--sel); outline-offset: 1px; }
 .colors .none { background: linear-gradient(to top right, #fff 46%, #c0392b 46% 54%, #fff 54%); }
@@ -120,3 +119,8 @@ dialog.ask.wide:has(.editor) { width: min(900px, calc(100vw - 24px)); max-width:
 .ruler span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 6px; background: var(--sel); color: #fff; font-size: 13px; font-variant-numeric: tabular-nums; }
 @media (pointer: coarse) { .ruler.cols { width: 18px; margin-left: -9px; } .ruler.cols::before { inset: 0 8px; } .ruler.rows { height: 18px; margin-top: -9px; } .ruler.rows::before { inset: 8px 0; } .ruler.cols.edge { width: 30px; margin-left: -5px; } .ruler.cols.edge::before { inset: calc(50% - 16px) 12px; } .ruler.rows.edge { height: 30px; margin-top: -5px; } .ruler.rows.edge::before { inset: 12px calc(50% - 16px); } }
 .editor .bar input[type=number] { width: 78px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+/* A selected table or schedule is one thing: the style panel would recolor every piece of it at once. */
+.canvas.whole .App-menu__left { display: none; }
+.plan-bar { position: absolute; pointer-events: auto; touch-action: none; cursor: grab; border-radius: 7px; } .plan-bar:hover { box-shadow: 0 0 0 2px var(--sel); } .plan-bar.on { cursor: grabbing; box-shadow: 0 0 0 2px var(--sel); }
+.plan-bar i { position: absolute; top: 0; bottom: 0; width: 12px; cursor: ew-resize; touch-action: none; } .plan-bar .start { left: -7px; } .plan-bar .end { right: -7px; } @media (pointer: coarse) { .plan-bar i { width: 20px; } .plan-bar .start { left: -14px; } .plan-bar .end { right: -14px; } }
+.plan-bar span { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); padding: 2px 8px; border-radius: 6px; background: var(--sel); color: #fff; font-size: 13px; white-space: nowrap; }

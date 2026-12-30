@@ -1,7 +1,7 @@
 // A table: one rectangle per cell, its text, and the grid lines on top.
 // customData.cell = { row, col } holds ids, not numbers: order comes from
 // where cells are, so rows added by two people at once both survive.
-import { isColor, label, LINE, make, merge, middle, newId, PAD, pieces, plain, put, round, rule, textIn, fontReady } from './parts.js';
+import { groupOf, isColor, label, LINE, make, merge, middle, newId, PAD, pieces, plain, put, round, rule, textIn, fontReady } from './parts.js';
 
 export const GRIDS = [['all', 'All lines'], ['rows', 'Between rows'], ['cols', 'Between columns'], ['outline', 'Outside only'], ['none', 'No lines']];
 export const LIMIT = { rows: 40, cols: 12 };
@@ -74,16 +74,21 @@ export async function writeTable(api, group, t, options) {
 /** After typing or resizing on the board itself: rows and lines fit again. */
 export async function tidyTable(api, group, sized) { const t = readTable(api, group, sized); return t && writeTable(api, group, t); }
 
-/** Where the lines are on the board: the far side of each column and row. */
-export function linesOf(all, group) {
+/** What can be dragged on a selected table, for Handles in tools.jsx: each line, and the right and bottom edges for the whole table. */
+export function tableLines(all, group) {
   const xs = new Map(), ys = new Map(); let x = Infinity, y = Infinity;
-  for (const e of all) if (isTable(e) && e.groupIds[0] === group && !e.isDeleted) {
+  for (const e of all) if (isTable(e) && groupOf(e) === group) {
     const { row, col } = e.customData.cell; x = Math.min(x, e.x); y = Math.min(y, e.y);
     xs.set(col, e.x + e.width); ys.set(row, e.y + e.height);
   }
-  const sort = (m) => [...m].map(([id, at]) => ({ id, at })).sort((a, b) => a.at - b.at);
-  return { x, y, cols: sort(xs), rows: sort(ys) };
+  if (!xs.size) return null;
+  const list = (m, start, what, name, whole) => [...m].sort((a, b) => a[1] - b[1]).map(([id, at], i, l) => (i === l.length - 1
+    ? { key: 'edge', id: null, edge: true, title: whole, from: start, at, least: SIZE[what][0] * l.length, most: 10_000 }
+    : { key: id, id, title: name(i), from: i ? l[i - 1][1] : start, at, least: SIZE[what][0], most: SIZE[what][1] }));
+  const cols = list(xs, x, 'cols', (i) => `Width of column ${letter(i)}`, 'Table width'), rows = list(ys, y, 'rows', (i) => `Height of row ${i + 1}`, 'Table height');
+  return { x, y, right: cols.at(-1).at, bottom: rows.at(-1).at, cols, rows };
 }
+export const letter = (i) => String.fromCharCode(65 + i);
 
 /** Makes one column or row, or with no id all of them, this many times as wide or tall. */
 export async function resizeTable(api, group, what, id, times) {

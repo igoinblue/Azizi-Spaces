@@ -6,7 +6,7 @@ import { Sync } from './sync.js';
 import { brand } from './brand.js';
 import { Brand } from './kit.jsx';
 import { Share } from './share.jsx';
-import { FramePanel, ImagePanel, PlanEditor, TableEditor, TableHandles, useParts } from './tools.jsx';
+import { FramePanel, Handles, ImagePanel, PlanEditor, Popup, TableEditor, WholePanel, useParts } from './tools.jsx';
 import { ask, prefs } from './ui.js';
 
 const NOTES = [['Yellow', '#ffe27a'], ['Orange', '#ffc08a'], ['Pink', '#ffb3c7'], ['Purple', '#d5c2ff'], ['Blue', '#afd7ff'], ['Green', '#c9ec9a']];
@@ -85,7 +85,7 @@ function Board({ id, home }) {
     }), { once: true });
   };
 
-  const { parts, watch, editing, setEditing } = useParts(api, viewing);
+  const { parts, watch, editing, setEditing } = useParts(api, viewing), openPart = () => setEditing({ kind: parts.kind, group: parts.group });
 
   const rename = async () => {
     const n = await ask({ title: 'Your name', text: 'Shown beside your cursor on every board.', input: sync.name, ok: 'Save' });
@@ -101,7 +101,7 @@ function Board({ id, home }) {
   }[state.status];
   if (end) return <div className="gone"><Brand /><h1>{end[0]}</h1><p>{end[1]}</p>{state.status === 'signin' ? <a href={`/signin?board=${id}`}>Sign in</a> : <a href="/">Go to your boards</a>}</div>;
   return (
-    <div className="canvas">
+    <div className={`canvas${parts?.whole ? ' whole' : ''}`}>
       <Excalidraw excalidrawAPI={setApi} initialData={START} isCollaborating={state.people > 1} viewModeEnabled={state.status === 'connecting' || viewing}
         handleKeyboardGlobally autoFocus aiEnabled={false} name={`${state.title || 'Board'} - ${brand.name}`}
         UIOptions={{ canvasActions: { loadScene: true, saveToActiveFile: false } }}
@@ -133,13 +133,13 @@ function Board({ id, home }) {
       </Excalidraw>
       {phone && api && !viewing && <NotePicker picked={note} pick={pick} phone />}
       {phone && state.status === 'offline' && <div className="notes phone warn" role="status">{words}</div>}
-      {parts?.lines && !viewing && !editing && <TableHandles key={parts.group} api={api} group={parts.group} lines={parts.lines} />}
-      {parts && !viewing && !editing && (
-        <div className={`parts${phone ? ' phone' : ''}`}>
+      {parts?.lines && !viewing && !editing && <Handles key={parts.group} api={api} {...parts} onOpen={openPart} />}
+      {parts && !parts.moved && !viewing && !editing && (
+        <Popup box={parts.box} phone={phone}>
           {parts.kind === 'frame' ? <FramePanel key={parts.ids.join()} api={api} {...parts} />
             : parts.kind === 'image' ? <ImagePanel api={api} files={parts.files} name={state.title || 'Board'} />
-            : <button onClick={() => setEditing({ kind: parts.kind, group: parts.group })}>{parts.kind === 'table' ? 'Edit table' : 'Edit schedule'}</button>}
-        </div>)}
+            : <WholePanel kind={parts.kind} onOpen={openPart} />}
+        </Popup>)}
       {editing?.kind === 'table' && !viewing && <TableEditor api={api} group={editing.group} onClose={() => setEditing(null)} />}
       {editing?.kind === 'plan' && !viewing && <PlanEditor api={api} group={editing.group} onClose={() => setEditing(null)} />}
       {sharing && <Share id={id} home={home} onClose={() => setSharing(false)} />}

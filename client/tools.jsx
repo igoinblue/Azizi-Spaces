@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { CaptureUpdateAction } from '@excalidraw/excalidraw';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CaptureUpdateAction, getCommonBounds } from '@excalidraw/excalidraw';
 import { Dialog, useAction } from './kit.jsx';
 import { toast } from './ui.js';
 import { COLORS, fits, groupOf, newId } from './parts.js';
-import { blank, GRIDS, key, LIMIT, linesOf, newTable, readTable, resizeTable, saveTable, SIZE, tidyTable, writeTable } from './table.js';
-import { LIMIT as PROJECTS, newPlan, newRow, problem, readPlan, savePlan, tidyPlan, toDay, today, writePlan } from './plan.js';
+import { blank, GRIDS, key, letter, LIMIT, newTable, readTable, resizeTable, saveTable, SIZE, tableLines, tidyTable, writeTable } from './table.js';
+import { LIMIT as PROJECTS, moveBar, newPlan, newRow, planLines, problem, range, readPlan, resizePlan, savePlan, tidyPlan, toDay, today, writePlan } from './plan.js';
 import { look } from './frames.js';
 import { download } from './images.js';
 
@@ -20,23 +20,39 @@ window.moreTools = () => [
 
 /** Which table, schedule or frame is selected, and putting tables and schedules in order after they are changed on the board. */
 export function useParts(api, viewing) {
-  const [parts, setParts] = useState(null), [editing, setEditing] = useState(null), last = useRef(''), busy = useRef(null);
+  const [parts, setParts] = useState(null), [editing, setEditing] = useState(null), last = useRef(''), busy = useRef(null), latest = useRef(null);
   useEffect(() => { open = setEditing; return () => { open = () => {}; }; }, []);
+  // Double-clicking a schedule opens it, rather than going inside the group to its separate shapes.
+  useEffect(() => {
+    if (!api || viewing) return;
+    const twice = (e) => {
+      const p = latest.current; if (p?.kind !== 'plan' || !p.whole || e.target.tagName !== 'CANVAS') return;
+      const [x1, y1, x2, y2] = p.box; if (e.clientX < x1 || e.clientX > x2 || e.clientY < y1 || e.clientY > y2) return;
+      e.preventDefault(); e.stopPropagation(); setEditing({ kind: 'plan', group: p.group });
+    };
+    addEventListener('dblclick', twice, true); return () => removeEventListener('dblclick', twice, true);
+  }, [api, viewing]);
   const watch = useCallback((app) => {
     if (!api || viewing) return;
     const all = api.getSceneElements(), chosen = all.filter((e) => app.selectedElementIds[e.id]);
+    const moved = Boolean(app.selectedElementsAreBeingDragged || app.isResizing || app.isRotating || app.editingTextElement);
     let now = null;
     const frames = chosen.filter((e) => e.type === 'frame'), group = groupOf(chosen[0]);
     if (frames.length && frames.length === chosen.length) { const l = look(frames[0]); now = { kind: 'frame', ids: frames.map((f) => f.id), fill: l.fill, radius: l.radius ?? 8, max: Math.floor(Math.min(200, ...frames.map((f) => Math.min(f.width, f.height) / 2))) }; }
     else if (chosen.length && chosen.every((e) => e.type === 'image' && e.fileId)) now = { kind: 'image', files: [...new Set(chosen.map((e) => e.fileId))] };
     else if (group && kindOf(chosen[0]) && chosen.every((e) => groupOf(e) === group)) {
-      now = { kind: kindOf(chosen[0]), group };
-      if (now.kind === 'table' && !app.selectedElementsAreBeingDragged && !app.isResizing && !app.isRotating && !app.editingTextElement) now.lines = { ...linesOf(all, group), zoom: app.zoom.value, sx: app.scrollX, sy: app.scrollY };
+      now = { kind: kindOf(chosen[0]), group, whole: !app.editingGroupId };
+      if (!moved && (now.kind === 'table' || now.whole)) now.lines = (now.kind === 'table' ? tableLines : planLines)(all, group);
     }
+    if (now) {
+      const [x1, y1, x2, y2] = getCommonBounds(now.group ? all.filter((e) => groupOf(e) === now.group) : chosen), z = app.zoom.value;
+      Object.assign(now, { moved, view: { z, sx: app.scrollX, sy: app.scrollY }, box: [(x1 + app.scrollX) * z, (y1 + app.scrollY) * z, (x2 + app.scrollX) * z, (y2 + app.scrollY) * z].map(Math.round) });
+    }
+    latest.current = now;
     const s = JSON.stringify(now); if (s !== last.current) { last.current = s; setParts(now); }
 
     const typing = app.editingTextElement, box = typing?.containerId && all.find((e) => e.id === typing.containerId);
-    const moving = app.editingGroupId && (app.selectedElementsAreBeingDragged || app.isResizing), scaled = app.isResizing && now?.group;
+    const moving = app.editingGroupId && (app.selectedElementsAreBeingDragged || app.isResizing), scaled = (app.isResizing || (app.isRotating && now?.kind === 'plan')) && now?.group; // a schedule does not turn
     if (box && kindOf(box)) busy.current = { kind: kindOf(box), group: groupOf(box) };
     else if ((moving || scaled) && now?.group) busy.current = { kind: now.kind, group: now.group, sized: app.isResizing };
     else if (busy.current && !typing && !moving && !scaled) {
@@ -48,29 +64,52 @@ export function useParts(api, viewing) {
 }
 
 /**
- * Over a selected table: drag a line to size the column or row before it, or
- * the right or bottom edge to stretch the whole table one way. Shown as a guide
+ * Over a selected table or schedule: drag a line to size what is before it, or
+ * the right or bottom edge to stretch the whole thing one way. Shown as a guide
  * while dragging and applied on release, which makes it one step to undo.
  */
-export function TableHandles({ api, group, lines }) {
-  const [drag, setDrag] = useState(null), { zoom: z, sx, sy, x, y } = lines;
-  const X = (v) => (v + sx) * z, Y = (v) => (v + sy) * z, right = lines.cols.at(-1).at, bottom = lines.rows.at(-1).at;
-  const handle = (what, i) => {
-    const list = lines[what], across = what === 'cols', last = i === list.length - 1, start = across ? x : y, end = list[i].at, from = last || !i ? start : list[i - 1].at, size = end - from;
-    const least = last ? SIZE[what][0] * list.length : SIZE[what][0], most = last ? 10_000 : SIZE[what][1];
-    const id = last ? null : list[i].id, on = drag && drag.what === what && drag.i === i, at = on ? drag.at : end;
-    const move = (e) => Math.min(most, Math.max(least, size + ((across ? e.clientX : e.clientY) - drag.p) / z));
-    const thing = last ? (across ? 'Table width' : 'Table height') : across ? `Width of column ${letter(i)}` : `Height of row ${i + 1}`;
+export function Handles({ api, group, kind, lines, view, onOpen }) {
+  const [drag, setDrag] = useState(null), { z, sx, sy } = view, { x, y, right, bottom } = lines, resize = kind === 'table' ? resizeTable : resizePlan;
+  const X = (v) => (v + sx) * z, Y = (v) => (v + sy) * z;
+  const handle = (what, l) => {
+    const across = what === 'cols', size = l.at - l.from, on = drag?.what === what && drag.key === l.key, at = on ? drag.at : l.at;
+    const move = (e) => Math.min(l.most, Math.max(l.least, size + ((across ? e.clientX : e.clientY) - drag.p) / z));
+    // On a schedule, lines are picked up in the headings, which leaves the middle for the bars.
+    const long = !l.short || on, end = across ? (long ? bottom : lines.head) : long ? right : lines.names;
     return (
-      <div key={`${what} ${list[i].id}`} className={`ruler ${what}${last ? ' edge' : ''}${on ? ' on' : ''}`} role="separator" aria-label={thing} title={thing}
-        style={across ? { left: X(at), top: Y(y), height: (bottom - y) * z } : { top: Y(at), left: X(x), width: (right - x) * z }}
-        onPointerDown={(e) => { if (e.button) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDrag({ what, i, at: end, p: across ? e.clientX : e.clientY }); }}
-        onPointerMove={(e) => on && setDrag({ ...drag, at: from + move(e) })} onPointerCancel={() => setDrag(null)}
-        onPointerUp={(e) => { if (!on) return; const now = move(e); setDrag(null); if (Math.abs(now - size) * z > 1) resizeTable(api, group, what, id, now / size); }}>
-        {on && <span>{Math.round(at - from)}</span>}
+      <div key={`${what} ${l.key}`} className={`ruler ${what}${l.edge ? ' edge' : ''}${on ? ' on' : ''}`} role="separator" aria-label={l.title} title={l.title}
+        style={across ? { left: X(at), top: Y(y), height: (end - y) * z } : { top: Y(at), left: X(x), width: (end - x) * z }}
+        onPointerDown={(e) => { if (e.button) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDrag({ what, key: l.key, at: l.at, p: across ? e.clientX : e.clientY }); }}
+        onPointerMove={(e) => on && setDrag({ ...drag, at: l.from + move(e) })} onPointerCancel={() => setDrag(null)}
+        onPointerUp={(e) => { if (!on) return; const now = move(e); setDrag(null); if (Math.abs(now - size) * z > 1) resize(api, group, what, l.id, now / size); }}>
+        {on && <span>{Math.round((at - l.from) / (l.parts ?? 1))}</span>}
       </div>);
   };
-  return <div className="rulers">{lines.cols.map((_, i) => handle('cols', i))}{lines.rows.map((_, i) => handle('rows', i))}</div>;
+  return <div className="rulers">{lines.bars?.map((b) => <Bar key={b.row} api={api} group={group} b={b} day={lines.day} X={X} Y={Y} z={z} onOpen={onOpen} />)}{lines.cols.map((l) => handle('cols', l))}{lines.rows.map((l) => handle('rows', l))}</div>;
+}
+
+/** A project's bar: drag it to move the project, or an end to change that date. */
+function Bar({ api, group, b, day, X, Y, z, onOpen }) {
+  const [drag, setDrag] = useState(null);
+  const days = drag ? Math.round((drag.x - drag.p) / z / day) : 0, side = drag?.side;
+  const start = side === 'end' ? b.start : side === 'start' ? Math.min(b.end, b.start + days) : b.start + days, end = side === 'start' ? b.end : side === 'end' ? Math.max(b.start, b.end + days) : b.end + days;
+  const grab = (side) => (e) => { if (e.button) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); setDrag({ side, p: e.clientX, x: e.clientX }); };
+  const rest = { onPointerMove: (e) => drag && setDrag({ ...drag, x: e.clientX }), onPointerCancel: () => setDrag(null), onPointerUp: () => { if (!drag) return; setDrag(null); if (start !== b.start || end !== b.end) moveBar(api, group, b.row, start, end); } };
+  return (
+    <div className={`plan-bar${drag ? ' on' : ''}`} aria-label={`Move ${range(b.start, b.end)}`} style={{ left: X(b.x + (start - b.start) * day), top: Y(b.y), width: (b.w + (end - start - b.end + b.start) * day) * z, height: b.h * z, ...(drag ? { background: b.color } : {}) }} onPointerDown={grab('all')} onDoubleClick={onOpen} {...rest}>
+      <i className="start" aria-label="Change the start" onPointerDown={grab('start')} /><i className="end" aria-label="Change the end" onPointerDown={grab('end')} />
+      {drag && <span>{range(start, end)}</span>}
+    </div>);
+}
+
+/** Buttons beside what is selected: under it, or over it when there is no room. */
+export function Popup({ box: [x1, y1, x2, y2], phone, children }) {
+  const el = useRef(null), [size, setSize] = useState([0, 0]);
+  useLayoutEffect(() => { const { offsetWidth: w, offsetHeight: h } = el.current; if (w !== size[0] || h !== size[1]) setSize([w, h]); });
+  const [w, h] = size, low = innerHeight - (phone ? 134 : 68) - h, high = phone ? 70 : 72, gap = 26, over = 48; // over leaves room for the turning handle
+  const top = y2 + gap <= low ? Math.max(high, y2 + gap) : y1 - over - h >= high ? y1 - over - h : low;
+  const left = Math.min(innerWidth - w - 8, Math.max(8, (x1 + x2 - w) / 2));
+  return <div ref={el} className="parts" style={{ top, left, visibility: w ? 'visible' : 'hidden' }}>{children}</div>;
 }
 
 /** Swatches, and any other color. */
@@ -83,6 +122,17 @@ function Colors({ value, pick, none, label, commit }) {
     </span>
   );
 }
+
+/** Copying and deleting work through Excalidraw's own shortcuts, so undo and frames are handled. */
+const press = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, ...more }));
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+export const WholePanel = ({ kind, onOpen }) => (
+  <>
+    <button onClick={onOpen}>{kind === 'table' ? 'Edit table' : 'Edit schedule'}</button>
+    <button className="plain" onClick={() => press('d', 'KeyD', mac ? { metaKey: true } : { ctrlKey: true })}>Duplicate</button>
+    <button className="plain" onClick={() => press('Delete', 'Delete')}>Delete</button>
+  </>
+);
 
 export function ImagePanel({ api, files, name }) {
   const { busy, run } = useAction();
@@ -119,8 +169,6 @@ function useEditor(api, group, read, fresh, onClose) {
   });
   return { it, setIt, submit, ...action };
 }
-
-const letter = (i) => String.fromCharCode(65 + i);
 
 export function TableEditor({ api, group, onClose }) {
   const { it: t, setIt, submit, busy, error } = useEditor(api, group, readTable, newTable, onClose);
