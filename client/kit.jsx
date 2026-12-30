@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { brand } from './brand.js';
-import { BARS, BARS_WIDTH, LETTERS, SIZE } from './logo.js';
+import { BARS, BARS_WIDTH, LETTERS, SIZE, WORD, WORD_END, WORD_GAP, WORD_TOP } from './logo.js';
 import { toast } from './ui.js';
 
 export function Dialog({ title, onClose, children, wide }) {
@@ -35,7 +35,16 @@ export function CopyLink({ url, done = 'Link copied.' }) {
 
 /** In the color of the text around it, so it is light on dark. `bars` leaves out the letters. */
 export const Logo = ({ bars }) => <svg className="mark" viewBox={`0 0 ${bars ? BARS_WIDTH : SIZE[0]} ${SIZE[1]}`} aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d={bars ? BARS : BARS + LETTERS} /></svg>;
-export const Brand = () => <a className="brand" href="/" aria-label={brand.name}><Logo /><span>{brand.beside}</span></a>;
+/** The logo with the word on top, in the accent color. An em is the height of the letters. */
+export function Brand() {
+  const cut = useId(), top = Math.min(0, WORD_TOP), high = SIZE[1] - top;
+  return (
+    <a className="brand" href="/" aria-label={brand.name}><svg viewBox={`0 ${top} ${WORD_END} ${high}`} style={{ height: `${high / SIZE[1]}em` }} aria-hidden="true">
+      <mask id={cut} maskUnits="userSpaceOnUse" x="0" y={top} width={WORD_END} height={high}><rect y={top} width={WORD_END} height={high} fill="#fff" /><path d={WORD} stroke="#000" strokeWidth={WORD_GAP} strokeLinejoin="round" /></mask>
+      <path fill="currentColor" fillRule="evenodd" d={BARS + LETTERS} mask={`url(#${cut})`} /><path className="word" d={WORD} />
+    </svg></a>
+  );
+}
 export const Avatar = ({ name }) => { let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)) % 360; return <span className="avatar" style={{ background: `hsl(${h} 55% 82%)` }} aria-hidden="true">{[...name][0]?.toUpperCase()}</span>; };
 
 export function when(t) {

@@ -1,9 +1,8 @@
 // Everything that brands the app. Change it here, then deploy again.
 // The logo's shapes are in client/logo.js. In client/public, icon.svg is the
-// browser tab icon, touch-icon.png is for phones, and logo-email.png is for emails.
+// browser tab icon, touch-icon.png is for phones, and spaces-email.png is for emails (logo-email.png is in emails already sent).
 export const brand = {
   name: 'Azizi Spaces',
-  beside: 'Spaces',   // follows the logo, which already says Azizi
   logo: '#0d1a2a',
   tagline: 'A shared whiteboard for your team',
   headline: 'One board for the whole team',  // on the photo beside the sign-in form, client/sign-in.webp
