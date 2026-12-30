@@ -47,7 +47,7 @@ Boards made with the earlier version, before accounts, keep working for anyone w
 
 **More tools** in the toolbar has two additions:
 
-- **Table**: up to 40 rows and 12 columns. Choose which grid lines show and their color, and color any cells, rows or columns. Select a table and choose **Edit table** to change it, or double-click into a cell to type there.
+- **Table**: up to 40 rows and 12 columns. Choose which grid lines show and their color, and color any cells, rows or columns. Select a table and choose **Edit table** to change it, or double-click into a cell to type there. With a table selected, drag a line to size the column or row before it, or drag the right or bottom edge to stretch the whole table one way; the editor takes exact sizes.
 - **Schedule**: a bar for each project from its start date to its end date, for up to 60 projects and ten years. Choose **Edit schedule** to change it, or double-click a bar, then drag it or its ends; the dates follow.
 
 Select a frame by its edge or name to set its background color and corner radius.
@@ -101,7 +101,7 @@ This was tested against a stand-in for Resend and Cloudflare's local simulator. 
 
 ## Lots of images
 
-Pictures are shrunk before upload: at most 1440 px on the long side, saved as WebP when that is smaller. In the test, a 1.8 MB PNG became 145 KB. SVGs and GIFs are not re-encoded.
+Pictures are shrunk before upload: at most 1440 px on the long side, saved as WebP when that is smaller. In the test, a 1.8 MB PNG became 145 KB. SVGs and GIFs are not re-encoded. After shrinking, an image can be up to 10 MB (`MAX_FILE` in `src/rules.js`).
 
 At first, images are kept with their board, inside the 5 GB that is free. That is about 25,000 pictures at 200 KB each. For more, switch to Cloudflare R2, which is about ten times cheaper per GB. It asks for a payment method, even for its free 10 GB.
 

@@ -57,6 +57,21 @@ await a.mouse.dblclick(paint.x + paint.w - 12, paint.y + 12); await a.waitForTim
 await until('typing in a cell makes its whole row taller', async () => { const c = await cellOf(a, 'Paint for the walls and the ceiling of every room'), e = await all(a); const row = e.filter((x) => x.customData?.cell?.row === c?.customData.cell.row), next = await cellOf(a, 'Doors'); return c && c.height > 60 && row.every((x) => Math.abs(x.height - c.height) < 1) && Math.abs(next.y - c.y - c.height) < 1; });
 await until('boards match', same);
 
+// Sizes: one column, one row, then the whole table one way at a time
+const sizes = async (p) => { const c = (await all(p)).filter((e) => e.customData?.cell && e.groupIds[0] === table), of = (k, n) => [...new Map(c.map((e) => [e.customData.cell[k], [e[k === 'col' ? 'x' : 'y'], e[n]]])).values()].sort((x, y) => x[0] - y[0]).map((v) => Math.round(v[1])); return JSON.stringify([of('col', 'width'), of('row', 'height')]); };
+const pull = async (p, name, dx, dy, pic) => { const h = await p.locator(`.ruler[aria-label="${name}"]`).boundingBox(), x = h.x + h.width / 2, y = h.y + h.height / 2 + (dx && !name.startsWith('Table') ? 15 : 0); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx, y + dy, { steps: 5 }); if (pic) await shot(p, pic); await p.mouse.up(); await p.waitForTimeout(150); };
+await clear(a); await pick(a, table); const [w0, h0] = JSON.parse(await sizes(a)), font = (await all(a)).find((e) => e.type === 'text').fontSize; await a.waitForSelector('.ruler');
+await pull(a, 'Width of column A', 60, 0, '2b-table-column'); await until('dragging a line makes one column wider', async () => JSON.parse(await sizes(b))[0].join() === [w0[0] + 60, w0[1], w0[2]].join());
+await pull(a, 'Height of row 2', 0, 30); await until('and one row taller', async () => { const h = JSON.parse(await sizes(b))[1]; return h[1] === h0[1] + 30 && h[0] === h0[0] && h[3] === h0[3]; });
+const mid = JSON.parse(await sizes(a)), sum = (l) => l.reduce((x, y) => x + y, 0);
+await pull(a, 'Table width', 120, 0); await until('stretching sideways leaves the height alone', async () => { const s = JSON.parse(await sizes(b)); return Math.abs(sum(s[0]) - sum(mid[0]) - 120) < 3 && s[1][0] === mid[1][0] && s[1][1] === mid[1][1]; });
+const wide = JSON.parse(await sizes(a));
+await pull(a, 'Table height', 0, 80, '2c-table-height'); await until('stretching down leaves the width alone', async () => { const s = JSON.parse(await sizes(b)); return sum(s[1]) > sum(wide[1]) + 60 && s[0].join() === wide[0].join() && same(); });
+assert.equal((await all(a)).find((e) => e.type === 'text').fontSize, font);
+await a.keyboard.press('Control+z'); await until('one undo per stretch', async () => (await sizes(a)) === JSON.stringify(wide));
+await a.click('text=Edit table'); await a.click('[aria-label="Select column C"]'); await a.fill('[aria-label="Column width"]', '90'); await a.click('[aria-label="Select row 4"]'); await a.fill('[aria-label="Row height"]', '64'); await shot(a, '1b-table-sizes'); await a.click('.editor >> text="Save"');
+await until('exact sizes from the editor', async () => { const s = JSON.parse(await sizes(b)); return s[0][2] === 90 && s[1][3] === 64 && same(); });
+
 // Two people edit the same table at once
 await clear(a); await pick(a, table); await pick(b, table);
 await a.click('text=Edit table'); await b.click('text=Edit table');
@@ -117,11 +132,19 @@ await a.evaluate((id) => window.board.api.updateScene({ appState: { selectedElem
 // Export, of the whole board and of one frame
 const exported = async (kind, only) => {
   await a.evaluate((id) => window.board.api.updateScene({ appState: { selectedElementIds: id ? { [id]: true } : {}, selectedGroupIds: {}, editingGroupId: null } }), only);
-  await a.keyboard.press('Control+Shift+e'); await a.waitForSelector('.ImageExportModal'); await a.waitForTimeout(500); await shot(a, `export-${kind}-${only ? 'frame' : 'all'}`); const [d] = await Promise.all([a.waitForEvent('download'), a.click(`.ImageExportModal [aria-label="Export to ${kind}"]`)]); const f = readFileSync(await d.path()); await a.mouse.click(5, 400); await a.waitForSelector('.ImageExportModal', { state: 'detached' }); return f;
+  await a.keyboard.press('Control+Shift+e'); await a.waitForSelector('.ImageExportModal'); await a.waitForTimeout(500); await shot(a, `export-${kind}-${only ? 'frame' : 'all'}`); const [d] = await Promise.all([a.waitForEvent('download', { timeout: 20_000 }), a.click(`.ImageExportModal [aria-label="Export to ${kind}"]`)]); const f = readFileSync(await d.path()); await a.mouse.click(5, 400); await a.waitForSelector('.ImageExportModal', { state: 'detached' }); return f;
 };
 const svg = (await exported('SVG')).toString(); assert.match(svg, /<rect[^>]*rx="60"[^>]*fill="#ffe27a"/); assert.match(svg, /<clipPath[^>]*><rect[^>]*rx="60"/); assert.match(svg, /Final handover/); assert.match(svg, /Tiles/); console.log('ok   SVG has the frame look, table and schedule');
 const has = (png, color) => a.evaluate(async ([d, c]) => { const i = await createImageBitmap(await (await fetch(`data:image/png;base64,${d}`)).blob()), x = new OffscreenCanvas(i.width, i.height).getContext('2d'); x.drawImage(i, 0, 0); const p = x.getImageData(0, 0, i.width, i.height).data; let n = 0; for (let k = 0; k < p.length; k += 4) if ((p[k] << 16 | p[k + 1] << 8 | p[k + 2]) === c) n++; return n / (p.length / 4); }, [png.toString('base64'), color]);
 assert.ok((await has(await exported('PNG'), 0xffe27a)) > 0); const single = await exported('PNG', frame.id); const one = await has(single, 0xffe27a); assert.ok(one > 0.6, `yellow is ${one} of the frame`); console.log('ok   PNG has the frame background');
+
+// A 9 MB image
+await clear(a); await a.waitForTimeout(150);
+const chooser = a.waitForEvent('filechooser'); await a.click('label:has([data-testid="toolbar-image"])');
+await (await chooser).setFiles({ name: 'plan.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#246"/><desc>${'large drawing '.repeat(650_000)}</desc></svg>`) });
+await a.waitForTimeout(1500); await a.mouse.click(1100, 300);
+await until('a 9 MB image reaches the other person', () => b.evaluate(() => { const { api } = window.board, i = api.getSceneElements().find((e) => e.type === 'image'); return Boolean(i && api.getFiles()[i.fileId]?.dataURL.length > 9e6); }));
+await a.keyboard.press('Escape');
 
 // Reload, view only, phone
 await until('all saved', same); const before = await doc(a); await a.reload(); await until('nothing changes on reload', async () => (await a.evaluate(() => window.board?.sync.status === 'live' && Boolean(window.board.api))) && (await doc(a)) === before && saved(a));
@@ -130,6 +153,10 @@ await phone.goto(a.url()); await until('phone opens', () => phone.evaluate(() =>
 await more(phone, 'table', '7-phone-more-tools'); await shot(phone, '7-phone-table'); assert.ok(await phone.evaluate(() => { const d = document.querySelector('dialog'); return d.scrollWidth <= d.clientWidth + 1; })); await phone.tap('text=Cancel');
 await phone.evaluate((g) => { const { api } = window.board; api.scrollToContent(api.getSceneElements().filter((e) => e.groupIds[0] === g), { fitToContent: true }); }, group); await pick(phone, group); await shot(phone, '8-phone-schedule'); await phone.tap('text=Edit schedule'); await shot(phone, '9-phone-edit'); await phone.fill('[aria-label="Name of project 1"]', 'Marina reception'); await phone.tap('.editor >> text="Save"');
 await until('a phone can edit the schedule', async () => Boolean(await cellOf(b, 'Marina reception')));
+await phone.evaluate((g) => { const { api } = window.board; api.scrollToContent(api.getSceneElements().filter((e) => e.groupIds[0] === g), { fitToContent: true }); }, table); await phone.waitForTimeout(700); await pick(phone, table); await phone.waitForSelector('.ruler');
+const h = await phone.locator('.ruler[aria-label="Width of column A"]').boundingBox(), touch = await phone.context().newCDPSession(phone), at = { x: h.x + h.width / 2, y: h.y + 12 }, old = JSON.parse(await sizes(phone)); await shot(phone, '10-phone-table');
+await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); for (let i = 1; i < 5; i++) await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x - i * 8, y: at.y }] }); await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+await until('a finger can size a column', async () => { const s = JSON.parse(await sizes(b)); return s[0][0] < old[0][0] - 20 && s[0][1] === old[0][1]; });
 await a.click('text="Share"'); await a.selectOption('[aria-label="Link access"]', 'view'); await a.click('[aria-label=Close]');
 await until('view only', () => phone.evaluate(() => window.board.api.getAppState().viewModeEnabled)); assert.equal(await phone.locator('.parts, .App-toolbar__extra-tools-trigger').count(), 0); console.log('ok   no tools for people who can only look');
 await browser.close(); assert.deepEqual(errors, []); console.log('all good'); stop(); process.exit();

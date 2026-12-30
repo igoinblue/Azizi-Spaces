@@ -6,7 +6,7 @@ import { Sync } from './sync.js';
 import { brand } from './brand.js';
 import { Brand } from './kit.jsx';
 import { Share } from './share.jsx';
-import { FramePanel, PlanEditor, TableEditor, useParts } from './tools.jsx';
+import { FramePanel, PlanEditor, TableEditor, TableHandles, useParts } from './tools.jsx';
 import { ask, prefs } from './ui.js';
 
 const NOTES = [['Yellow', '#ffe27a'], ['Orange', '#ffc08a'], ['Pink', '#ffb3c7'], ['Purple', '#d5c2ff'], ['Blue', '#afd7ff'], ['Green', '#c9ec9a']];
@@ -133,6 +133,7 @@ function Board({ id, home }) {
       </Excalidraw>
       {phone && api && !viewing && <NotePicker picked={note} pick={pick} phone />}
       {phone && state.status === 'offline' && <div className="notes phone warn" role="status">{words}</div>}
+      {parts?.lines && !viewing && !editing && <TableHandles key={parts.group} api={api} group={parts.group} lines={parts.lines} />}
       {parts && !viewing && !editing && (
         <div className={`parts${phone ? ' phone' : ''}`}>
           {parts.kind === 'frame' ? <FramePanel key={parts.ids.join()} api={api} {...parts} />

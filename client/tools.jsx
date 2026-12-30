@@ -3,7 +3,7 @@ import { CaptureUpdateAction } from '@excalidraw/excalidraw';
 import { Dialog, useAction } from './kit.jsx';
 import { toast } from './ui.js';
 import { COLORS, fits, groupOf, newId } from './parts.js';
-import { blank, GRIDS, key, LIMIT, newTable, readTable, saveTable, tidyTable, writeTable } from './table.js';
+import { blank, GRIDS, key, LIMIT, linesOf, newTable, readTable, resizeTable, saveTable, SIZE, tidyTable, writeTable } from './table.js';
 import { LIMIT as PROJECTS, newPlan, newRow, problem, readPlan, savePlan, tidyPlan, toDay, today, writePlan } from './plan.js';
 import { look } from './frames.js';
 
@@ -27,7 +27,10 @@ export function useParts(api, viewing) {
     let now = null;
     const frames = chosen.filter((e) => e.type === 'frame'), group = groupOf(chosen[0]);
     if (frames.length && frames.length === chosen.length) { const l = look(frames[0]); now = { kind: 'frame', ids: frames.map((f) => f.id), fill: l.fill, radius: l.radius ?? 8, max: Math.floor(Math.min(200, ...frames.map((f) => Math.min(f.width, f.height) / 2))) }; }
-    else if (group && kindOf(chosen[0]) && chosen.every((e) => groupOf(e) === group)) now = { kind: kindOf(chosen[0]), group };
+    else if (group && kindOf(chosen[0]) && chosen.every((e) => groupOf(e) === group)) {
+      now = { kind: kindOf(chosen[0]), group };
+      if (now.kind === 'table' && !app.selectedElementsAreBeingDragged && !app.isResizing && !app.isRotating && !app.editingTextElement) now.lines = { ...linesOf(all, group), zoom: app.zoom.value, sx: app.scrollX, sy: app.scrollY };
+    }
     const s = JSON.stringify(now); if (s !== last.current) { last.current = s; setParts(now); }
 
     const typing = app.editingTextElement, box = typing?.containerId && all.find((e) => e.id === typing.containerId);
@@ -40,6 +43,32 @@ export function useParts(api, viewing) {
     }
   }, [api, viewing]);
   return { parts, watch, editing, setEditing };
+}
+
+/**
+ * Over a selected table: drag a line to size the column or row before it, or
+ * the right or bottom edge to stretch the whole table one way. Shown as a guide
+ * while dragging and applied on release, which makes it one step to undo.
+ */
+export function TableHandles({ api, group, lines }) {
+  const [drag, setDrag] = useState(null), { zoom: z, sx, sy, x, y } = lines;
+  const X = (v) => (v + sx) * z, Y = (v) => (v + sy) * z, right = lines.cols.at(-1).at, bottom = lines.rows.at(-1).at;
+  const handle = (what, i) => {
+    const list = lines[what], across = what === 'cols', last = i === list.length - 1, start = across ? x : y, end = list[i].at, from = last || !i ? start : list[i - 1].at, size = end - from;
+    const least = last ? SIZE[what][0] * list.length : SIZE[what][0], most = last ? 10_000 : SIZE[what][1];
+    const id = last ? null : list[i].id, on = drag && drag.what === what && drag.i === i, at = on ? drag.at : end;
+    const move = (e) => Math.min(most, Math.max(least, size + ((across ? e.clientX : e.clientY) - drag.p) / z));
+    const thing = last ? (across ? 'Table width' : 'Table height') : across ? `Width of column ${letter(i)}` : `Height of row ${i + 1}`;
+    return (
+      <div key={`${what} ${list[i].id}`} className={`ruler ${what}${last ? ' edge' : ''}${on ? ' on' : ''}`} role="separator" aria-label={thing} title={thing}
+        style={across ? { left: X(at), top: Y(y), height: (bottom - y) * z } : { top: Y(at), left: X(x), width: (right - x) * z }}
+        onPointerDown={(e) => { if (e.button) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDrag({ what, i, at: end, p: across ? e.clientX : e.clientY }); }}
+        onPointerMove={(e) => on && setDrag({ ...drag, at: from + move(e) })} onPointerCancel={() => setDrag(null)}
+        onPointerUp={(e) => { if (!on) return; const now = move(e); setDrag(null); if (Math.abs(now - size) * z > 1) resizeTable(api, group, what, id, now / size); }}>
+        {on && <span>{Math.round(at - from)}</span>}
+      </div>);
+  };
+  return <div className="rulers">{lines.cols.map((_, i) => handle('cols', i))}{lines.rows.map((_, i) => handle('rows', i))}</div>;
 }
 
 /** Swatches, and any other color. */
@@ -103,11 +132,12 @@ export function TableEditor({ api, group, onClose }) {
   });
   const remove = (what, a, b) => setIt((t) => (t[what].length > b - a + 1 ? { ...t, [what]: t[what].filter((_, i) => i < a || i > b) } : t));
   const count = (what, n) => { const have = t[what].length; for (let i = have; i < Math.min(n, LIMIT[what]); i++) add(what, i); if (n >= 1 && n < have) remove(what, n, have - 1); };
+  const size = (what, a, b, k, v) => setIt((t) => ({ ...t, [what]: t[what].map((o, i) => (i >= a && i <= b ? { ...o, [k]: v === '' ? '' : Number(v) } : o)) }));
   const over = (e) => { if (!dragging.current) return; const at = document.elementFromPoint(e.clientX, e.clientY)?.closest('td')?.dataset; if (at?.r) setSel((s) => ({ ...s, r2: Number(at.r), c2: Number(at.c) })); };
   const on = cell(top, left);
   return (
     <Dialog wide title={group ? 'Edit table' : 'Add a table'} onClose={onClose}>
-      <form className="editor" onSubmit={(e) => { e.preventDefault(); submit(saveTable, writeTable); }}>
+      <form className="editor" noValidate onSubmit={(e) => { e.preventDefault(); submit(saveTable, writeTable); }}>
         <div className="bar">
           {[['rows', 'Rows'], ['cols', 'Columns']].map(([what, name]) => (
             <span className="count" key={what}>{name}
@@ -136,6 +166,8 @@ export function TableEditor({ api, group, onClose }) {
         <div className="bar">
           <Colors label="Cell color" value={on.color} pick={(color) => change({ color })} />
           <label>Align <select value={on.align} onChange={(e) => change({ align: e.target.value })}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+          <label>Width <input type="number" aria-label="Column width" min={SIZE.cols[0]} max={SIZE.cols[1]} value={t.cols[left].w === '' ? '' : Math.round(t.cols[left].w)} onChange={(e) => size('cols', left, right, 'w', e.target.value)} /></label>
+          <label>Height <input type="number" aria-label="Row height" min={SIZE.rows[0]} max={SIZE.rows[1]} placeholder="Auto" value={t.rows[top].h ? Math.round(t.rows[top].h) : ''} onChange={(e) => size('rows', top, bottom, 'h', e.target.value)} /></label>
           <span className="acts">
             <button type="button" disabled={R + 1 >= LIMIT.rows} onClick={() => add('rows', bottom + 1)}>Insert row</button>
             <button type="button" disabled={C + 1 >= LIMIT.cols} onClick={() => add('cols', right + 1)}>Insert column</button>
@@ -143,7 +175,7 @@ export function TableEditor({ api, group, onClose }) {
             <button type="button" disabled={right - left === C} onClick={() => remove('cols', left, right)}>Delete column</button>
           </span>
         </div>
-        <p className="hint">Color, alignment and delete apply to the selected cells. Click a letter or number for a whole column or row, or drag across cells.</p>
+        <p className="hint">Color, alignment, size and delete apply to the selected cells. Click a letter or number for a whole column or row, or drag across cells.</p>
         {error && <p className="err" role="alert">{error}</p>}
         <div className="row"><button type="button" className="quiet" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>{group ? 'Save' : 'Add table'}</button></div>
       </form>

@@ -1,3 +1,4 @@
+import { MAX_FILE } from './src/rules.js';
 import { cpSync, existsSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -14,7 +15,8 @@ const fonts = {
 };
 
 // Lets a frame have its own background and corner radius (see client/frames.js),
-// and puts Table and Schedule in the More tools menu (see client/tools.jsx).
+// puts Table and Schedule in the More tools menu (see client/tools.jsx), and
+// takes larger images.
 // If an Excalidraw update changes this code, the build stops and says so.
 const spots = [
   ['frame outline and clipping', 2, /(\w+)\.roundRect\(0,0,(\w+)\.width,\2\.height,(\w+\.radius\/\w+\.zoom\.value)\)/g, '$1.roundRect(0,0,$2.width,$2.height,window.frameLook.radius($2,$3))'],
@@ -23,6 +25,7 @@ const spots = [
   ['frame clipping in SVG', 1, /setAttribute\("height",`\$\{(\w+)\.height\}`\),(\w+)\|\|\((\w+)\.setAttribute\("rx",`\$\{(\w+\.radius)\}`\),\3\.setAttribute\("ry",`\$\{\4\}`\)\)/g, 'setAttribute("height",`${$1.height}`),$2||($3.setAttribute("rx",window.frameLook.radius($1,$4)),$3.setAttribute("ry",window.frameLook.radius($1,$4)))'],
   ['frame background in SVG', 1, /(\w+)=\((\w+),(\w+),(\w+),(\w+),(\w+),(\w+)\)=>\{\5&&\((?=\2\.filter\((\w+)=>!\w+\(\8\)\)\.forEach\((\w+)=>\{if\(!\9\.isDeleted\))/g, '$&window.frameLook.svg($2,$5,$7),'],
   ['More tools menu', 1, /(\w+)\((\w+)\.Item,\{onSelect:\(\)=>\w+\.setActiveTool\(\{type:"frame"\}\)[^}]*"data-testid":"toolbar-frame",[^}]*\}\),/g, '$&...window.moreTools().map(o=>$1($2.Item,o,o["data-testid"])),'],
+  ['largest image', 1, /=1440,(\w+)=4\*1024\*1024,/g, `=1440,$1=${MAX_FILE},`],
 ];
 const found = spots.map(() => 0);
 const additions = {

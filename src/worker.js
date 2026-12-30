@@ -6,6 +6,7 @@ import { accepts, beats, FILE_ID, IMAGE_TYPES, MAX_ELEMENT, MAX_FILE } from './r
 const BOARD_ID = /^[A-Za-z0-9]{22}$/;
 const MAX_ELEMENTS = 20_000;
 const MAX_FILES = 5_000;
+const PIECE = 4_000_000; // a row can hold at most 8 MB, so larger images are kept in pieces
 const MAX_PEOPLE = 50;
 const MAX_MESSAGE = 2_000_000;
 const KEEP_DELETED = 24 * 60 * 60 * 1000; // so undo and brief disconnections still work
@@ -97,10 +98,13 @@ export default {
     if (Number(request.headers.get('content-length')) > MAX_FILE) return json({ error: 'too big' }, 413);
     const room = await board.canStore(file);
     if (room !== 'ok') return room === 'have' ? json({ ok: true }) : json({ error: room }, room === 'full' ? 507 : 404);
-    const data = await request.arrayBuffer();
-    if (!data.byteLength || data.byteLength > MAX_FILE) return json({ error: 'too big' }, 413);
-    if (env.FILES) await env.FILES.put(`${id}/${file}`, data, { httpMetadata: { contentType: type } });
-    await board.storeFile(file, type, data.byteLength, env.FILES ? null : data);
+    if (!request.body) return json({ error: 'empty' }, 400);
+    if (env.FILES) {
+      const data = await request.arrayBuffer();
+      if (!data.byteLength || data.byteLength > MAX_FILE) return json({ error: 'too big' }, 413);
+      await env.FILES.put(`${id}/${file}`, data, { httpMetadata: { contentType: type } });
+      await board.noteFile(file, type, data.byteLength);
+    } else if (!await board.keepFile(file, type, request.body)) return json({ error: 'too big' }, 413); // passed on as it arrives: the free plan allows little work here
     return json({ ok: true }, 201);
   },
 };
@@ -172,18 +176,42 @@ export class Board extends DurableObject {
     if (this.all('SELECT 1 FROM files WHERE id = ?', file).length) return 'have';
     return this.all('SELECT COUNT(*) AS n FROM files')[0].n >= MAX_FILES ? 'full' : 'ok';
   }
-  storeFile(file, type, size, data) {
+  noteFile(file, type, size, data = null) {
     if (this.exists()) this.sql.exec('INSERT OR REPLACE INTO files (id, type, size, added, data) VALUES (?, ?, ?, ?, ?)', file, type, size, Date.now(), data);
+  }
+  // Boards made before large images were allowed do not have this table yet.
+  pieces() { this.sql.exec('CREATE TABLE IF NOT EXISTS pieces (file TEXT, n INTEGER, data BLOB NOT NULL, PRIMARY KEY (file, n)) WITHOUT ROWID'); }
+  /** False if there is nothing, or too much. */
+  async keepFile(file, type, body) {
+    const parts = []; let size = 0;
+    for await (const part of body) { size += part.byteLength; if (size > MAX_FILE) return false; parts.push(part); }
+    if (!size || !this.exists()) return false;
+    const data = new Uint8Array(size); let at = 0;
+    for (const part of parts) { data.set(part, at); at += part.byteLength; }
+    if (size <= PIECE) { this.noteFile(file, type, size, data); return true; }
+    this.pieces();
+    this.ctx.storage.transactionSync(() => {
+      for (let n = 0; n * PIECE < size; n++) this.sql.exec('INSERT OR REPLACE INTO pieces (file, n, data) VALUES (?, ?, ?)', file, n, data.slice(n * PIECE, (n + 1) * PIECE));
+      this.noteFile(file, type, size);
+    });
+    return true;
   }
   readFile(file) {
     if (!this.exists()) return null;
-    const f = this.all('SELECT type, data FROM files WHERE id = ?', file)[0];
-    return f?.data ? { type: f.type, data: f.data } : null;
+    const f = this.all('SELECT type, size, data FROM files WHERE id = ?', file)[0];
+    if (!f) return null;
+    if (f.data) return { type: f.type, data: f.data };
+    this.pieces();
+    if (!this.all('SELECT 1 FROM pieces WHERE file = ? LIMIT 1', file).length) return null;
+    let n = 0;
+    const next = () => this.all('SELECT data FROM pieces WHERE file = ? AND n = ?', file, n++)[0]?.data;
+    return { type: f.type, data: new ReadableStream({ type: 'bytes', pull(c) { const data = next(); if (data) c.enqueue(new Uint8Array(data)); else c.close(); } }) };
   }
   async dropFiles(ids) {
     const board = this.getMeta('id');
     if (this.env.FILES) for (let i = 0; i < ids.length; i += 1000) await this.env.FILES.delete(ids.slice(i, i + 1000).map((f) => `${board}/${f}`));
-    for (const f of ids) this.sql.exec('DELETE FROM files WHERE id = ?', f);
+    this.pieces();
+    for (const f of ids) { this.sql.exec('DELETE FROM files WHERE id = ?', f); this.sql.exec('DELETE FROM pieces WHERE file = ?', f); }
   }
 
   /** Forgets things deleted over a day ago, and images nothing uses any more. */

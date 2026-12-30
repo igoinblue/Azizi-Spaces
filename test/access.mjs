@@ -86,6 +86,13 @@ assert.equal(a.role, 'manage'); assert.equal(b.role, 'edit');
 assert.deepEqual((await eve.open(board)).closed, [4403, 'denied']); assert.deepEqual((await nobody.open(board)).closed, [4403, 'signin']);
 assert.deepEqual((await nobody.open(board, { 'x-wb-visitor': encodeURIComponent('{"role":"manage"}'), 'x-wb-session': ana.cookie.slice(3) })).closed, [4403, 'signin']);
 assert.equal((await png(ben, board, 'picture01')).status, 201);
+for (const [n, status] of [[3_900_000, 201], [4_000_001, 201], [10 * 1024 * 1024, 201], [10 * 1024 * 1024 + 1, 413]]) {
+  const data = Buffer.alloc(n); for (let i = 0; i < n; i += 1000) data.writeUInt32LE(i, Math.min(i, n - 4)); // different everywhere, so a misplaced piece shows
+  const at = `${base}/api/boards/${board}/files/large${n}`, put = await fetch(at, { method: 'PUT', body: data, headers: { cookie: ana.cookie, origin: base, 'content-type': 'image/png' } });
+  assert.equal(put.status, status, `${n} bytes`); await put.text();
+  const got = await fetch(at, { headers: { cookie: ben.cookie } }), back = Buffer.from(await got.arrayBuffer()); if (status === 201) assert.ok(back.equals(data), `${n} bytes come back unchanged`); else assert.equal(got.status, 404);
+}
+ok('images of up to 10 MB are kept whole');
 for (const p of [eve, nobody]) { await p.no(404, 'GET', `boards/${board}/files/picture01`); assert.equal((await png(p, board, 'picture02')).status, 404); }
 assert.equal((await ben.call('GET', `boards/${board}/files/picture01`)).body, 'picture');
 await ben.no(403, 'PATCH', `boards/${board}`, { link: 'edit' }); await ben.no(403, 'PATCH', `boards/${board}`, { trash: true }); await ben.no(403, 'PUT', `boards/${board}/people/${cyId}`, { role: 'edit' });
