@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Directory } from './directory.js';
 import { google } from './google.js';
-import { accepts, beats, FILE_ID, IMAGE_TYPES, MAX_ELEMENT, MAX_FILE, MAX_ORIGINAL } from './rules.js';
+import { accepts, beats, FILE_ID, IMAGE_TYPES, MAX_ELEMENT, MAX_FILE, MAX_ORIGINAL, MAX_STICKER, MOST_STICKERS } from './rules.js';
 
 const BOARD_ID = /^[A-Za-z0-9]{22}$/;
 const MAX_ELEMENTS = 20_000;
@@ -57,6 +57,21 @@ async function coverPhoto(request, directory, token, id, version) {
   return json(status === 200 ? { ok: true } : { error: 'You can only view this board.' }, status);
 }
 
+/** A person's own stickers, kept with their account. */
+async function ownStickers(request, directory, token, id) {
+  const { method } = request, answer = (status) => json(status === 200 ? { ok: true } : { error: status === 401 ? 'Sign in to keep your own stickers.' : `You can keep ${MOST_STICKERS} stickers of your own. Remove one first.` }, status);
+  if (!id) { if (method !== 'GET') return json({ error: 'not allowed' }, 405); const stickers = await directory.stickers(token); return stickers ? json({ stickers }) : answer(401); }
+  if (!FILE_ID.test(id)) return json({ error: 'not found' }, 404);
+  if (method === 'GET') { const s = await directory.readSticker(token, id); return s ? imageResponse(s.data, s.type) : json({ error: 'not found' }, 404); }
+  if (method === 'DELETE') return answer(await directory.setSticker(token, id, null));
+  if (method !== 'PUT') return json({ error: 'not allowed' }, 405);
+  const type = request.headers.get('content-type'), size = Number(request.headers.get('content-length'));
+  if (!['image/webp', 'image/png'].includes(type)) return json({ error: 'That is not a picture.' }, 415);
+  if (!(size > 0 && size <= MAX_STICKER)) return json({ error: 'That picture is too big.' }, 413);
+  const data = await request.arrayBuffer(); if (!data.byteLength || data.byteLength > MAX_STICKER) return json({ error: 'That picture is too big.' }, 413);
+  return answer(await directory.setSticker(token, id, type, data));
+}
+
 /** The photo as it was added, for Download. Boards themselves only load the light copy. */
 async function originalPhoto(request, env, { directory, board, id, file, role }) {
   const { method } = request, key = `${id}/${file}/original`;
@@ -99,6 +114,9 @@ export default {
 
     const cover = pathname.match(/^\/api\/boards\/([A-Za-z0-9]{22})\/cover(?:\/([a-z0-9]+))?$/i);
     if (cover) return coverPhoto(request, directory, token, cover[1], cover[2]);
+
+    const sticker = pathname.match(/^\/api\/stickers(?:\/([^/]+))?$/);
+    if (sticker) return ownStickers(request, directory, token, sticker[1]);
 
     const m = pathname.match(/^\/api\/boards\/([^/]+)\/(ws|files\/([^/]+?)(\/original)?)$/);
     if (!m) { // accounts, teams and sharing

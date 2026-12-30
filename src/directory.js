@@ -1,4 +1,4 @@
-import { LOOK } from './rules.js';
+import { LOOK, MOST_STICKERS } from './rules.js';
 import { DurableObject } from 'cloudflare:workers';
 import { letters, mailReady, send } from './mail.js';
 
@@ -61,6 +61,7 @@ export class Directory extends DurableObject {
       CREATE TABLE IF NOT EXISTS mailed (n INTEGER PRIMARY KEY, who TEXT NOT NULL, at INTEGER);
       CREATE TABLE IF NOT EXISTS originals (board TEXT PRIMARY KEY, bytes INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS covers (board TEXT PRIMARY KEY, version TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS stickers (user TEXT NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL, added INTEGER, PRIMARY KEY (user, id));
       CREATE TABLE IF NOT EXISTS site (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;`);
     // Added after the first release. "verified": we know the address is theirs.
     const has = (table, column) => this.all(`PRAGMA table_info(${table})`).some((c) => c.name === column);
@@ -130,6 +131,20 @@ export class Directory extends DurableObject {
     if (RANK[role] < RANK.edit) return !user ? 401 : role === 'none' ? 404 : 403;
     if (type) this.run('INSERT OR REPLACE INTO covers (board, version, type, data) VALUES (?, ?, ?, ?)', boardId, randomId(8), type, data);
     else this.run('DELETE FROM covers WHERE board = ?', boardId);
+    return 200;
+  }
+
+  // ---------- people's own stickers, seen only by them; a board keeps a copy of those put on it ----------
+  async stickers(token) { const user = await this.whoIs(token); return user && this.all('SELECT id FROM stickers WHERE user = ? ORDER BY added DESC', user.id).map((s) => s.id); }
+  async readSticker(token, id) { const user = await this.whoIs(token); return (user && this.one('SELECT type, data FROM stickers WHERE user = ? AND id = ?', user.id, id)) ?? null; }
+  /** Without `type`, removes it. */
+  async setSticker(token, id, type, data) {
+    const user = await this.whoIs(token); if (!user) return 401;
+    if (!type) this.run('DELETE FROM stickers WHERE user = ? AND id = ?', user.id, id);
+    else {
+      if (this.one('SELECT COUNT(*) AS n FROM stickers WHERE user = ? AND id != ?', user.id, id).n >= MOST_STICKERS) return 507;
+      this.run('INSERT OR REPLACE INTO stickers (user, id, type, data, added) VALUES (?, ?, ?, ?, ?)', user.id, id, type, data, Date.now());
+    }
     return 200;
   }
 

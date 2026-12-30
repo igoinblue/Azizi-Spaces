@@ -1,4 +1,4 @@
-import { MAX_ORIGINAL } from '../src/rules.js';
+import { MAX_ORIGINAL, MAX_STICKER } from '../src/rules.js';
 
 export const toDataURL = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
 
@@ -107,5 +107,20 @@ export async function coverOf(file) {
     x.drawImage(img, (W - w * k) / 2, (H - h * k) / 2, w * k, h * k);
     const small = await encode(c, 'image/webp', 0.85);
     return small?.type === 'image/webp' ? small : await encode(c, 'image/jpeg', 0.85);
+  } catch { throw new Error('That file could not be read as a picture.'); } finally { URL.revokeObjectURL(url); }
+}
+
+/** A person's own picture as a sticker: small, and still see-through where it was. */
+export async function stickerOf(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+    const w = img.naturalWidth || 480, h = img.naturalHeight || 480; let blob;
+    for (const max of [480, 320, 200]) { // Safari cannot make WebP, and its PNG may come out too big
+      const k = file.type === 'image/svg+xml' ? max / Math.max(w, h) : Math.min(1, max / Math.max(w, h)), c = canvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))), x = c.getContext('2d');
+      x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height); blob = await encode(c, 'image/webp', 0.88);
+      if (blob.size <= MAX_STICKER) return new File([blob], 'sticker', { type: blob.type });
+    }
+    throw new Error();
   } catch { throw new Error('That file could not be read as a picture.'); } finally { URL.revokeObjectURL(url); }
 }

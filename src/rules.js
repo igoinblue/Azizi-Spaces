@@ -8,6 +8,7 @@ export const FILE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 export const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp', 'image/svg+xml', 'image/x-icon']);
 export const MAX_FILE = 10 * 1024 * 1024; // what boards show; vite.config.js gives Excalidraw the same limit
 export const MAX_ORIGINAL = 50 * 1024 * 1024; // what Download gives back
+export const MAX_STICKER = 200_000, MOST_STICKERS = 100; // a person's own stickers
 
 const finite = (...v) => v.every(Number.isFinite);
 

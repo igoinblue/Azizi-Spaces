@@ -1,7 +1,8 @@
 import './dots.js';
 import './frames.js';
 import './wheel.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { StickerButton, Stickers } from './stickers.jsx';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Excalidraw, MainMenu, Footer, convertToExcalidrawElements, CaptureUpdateAction, FONT_FAMILY } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { Sync } from './sync.js';
@@ -25,12 +26,13 @@ function usePhone() {
   return phone;
 }
 
-function NotePicker({ picked, pick, phone }) {
+function NotePicker({ picked, pick, phone, children }) {
   return (
-    <div className={`notes${phone ? ' phone' : ''}`} role="toolbar" aria-label="Sticky notes">
+    <div className={`notes${phone ? ' phone' : ''}`} role="toolbar" aria-label="Sticky notes and stickers">
       {NOTES.map(([label, color]) => (
         <button key={color} style={{ background: color }} aria-label={`${label} sticky note`} title={`${label} sticky note${color === (picked || NOTES[0][1]) ? ' (N)' : ''}`} aria-pressed={picked === color} onClick={() => pick(picked === color ? null : color)} />
       ))}
+      {children}
     </div>
   );
 }
@@ -48,6 +50,7 @@ function Board({ id, home }) {
   const [api, setApi] = useState(null), [sharing, setSharing] = useState(false), share = () => setSharing(true);
   const me = home.me, viewing = state.role === 'view';
   const [note, setNote] = useState(null), phone = usePhone();
+  const [stickers, setStickers] = useState(false), closeStickers = useCallback(() => setStickers(false), []), sticker = <StickerButton open={stickers} toggle={() => setStickers(!stickers)} />;
   const lastNote = useRef(NOTES[0][1]);
   const sync = useMemo(() => {
     let name = me?.name ?? prefs.get('name', '');
@@ -132,9 +135,10 @@ function Board({ id, home }) {
           <MainMenu.DefaultItems.ToggleTheme />
           {!viewing && <MainMenu.DefaultItems.ChangeCanvasBackground />}
         </MainMenu>
-        {!phone && !viewing && <Footer><NotePicker picked={note} pick={pick} /></Footer>}
+        {!phone && !viewing && <Footer><NotePicker picked={note} pick={pick}>{sticker}</NotePicker></Footer>}
       </Excalidraw>
-      {phone && api && !viewing && <NotePicker picked={note} pick={pick} phone />}
+      {phone && api && !viewing && <NotePicker picked={note} pick={pick} phone>{sticker}</NotePicker>}
+      {stickers && api && !viewing && <Stickers api={api} me={me} onClose={closeStickers} />}
       {phone && state.status === 'offline' && <div className="notes phone warn" role="status">{words}</div>}
       {parts?.lines && !viewing && !editing && <TableHandles key={parts.group} api={api} group={parts.group} lines={parts.lines} />}
       {parts?.kind === 'image' && !viewing && <Popup box={parts.box} phone={phone}><ImagePanel api={api} sync={sync} {...parts} showLocked={showLocked} name={state.title || 'Board'} /></Popup>}

@@ -32,7 +32,7 @@ export function useParts(api, viewing) {
     if (frames.length && frames.length === chosen.length) { const l = look(frames[0]); now = { kind: 'frame', ids: frames.map((f) => f.id), fill: l.fill, radius: l.radius ?? 8, max: Math.floor(Math.min(200, ...frames.map((f) => Math.min(f.width, f.height) / 2))) }; }
     else if (images.length && images.every((e) => e.type === 'image' && e.fileId)) {
       const z = app.zoom.value, [x1, y1, x2, y2] = getCommonBounds(images);
-      if (!app.selectedElementsAreBeingDragged && !app.isResizing && !app.isRotating && !app.croppingElementId) now = { kind: 'image', ids: images.map((e) => e.id), files: [...new Set(images.map((e) => e.fileId))], locked: Boolean(fixed), box: [(x1 + app.scrollX) * z, (y1 + app.scrollY) * z, (x2 + app.scrollX) * z, (y2 + app.scrollY) * z].map(Math.round) };
+      if (!app.selectedElementsAreBeingDragged && !app.isResizing && !app.isRotating && !app.croppingElementId) now = { kind: 'image', sticker: images.every((e) => e.customData?.sticker), ids: images.map((e) => e.id), files: [...new Set(images.map((e) => e.fileId))], locked: Boolean(fixed), box: [(x1 + app.scrollX) * z, (y1 + app.scrollY) * z, (x2 + app.scrollX) * z, (y2 + app.scrollY) * z].map(Math.round) };
     }
     else if (group && kindOf(chosen[0]) && chosen.every((e) => groupOf(e) === group)) {
       now = { kind: kindOf(chosen[0]), group };
@@ -118,7 +118,7 @@ const Tool = ({ name, icon, ...rest }) => <button aria-label={name} title={name}
 const shortcut = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, ...more }));
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
 
-export function ImagePanel({ api, sync, ids, files, locked, name, showLocked }) {
+export function ImagePanel({ api, sync, ids, files, sticker, locked, name, showLocked }) {
   const { busy, run } = useAction();
   const save = () => run(async () => {
     const have = api.getFiles();
@@ -136,13 +136,13 @@ export function ImagePanel({ api, sync, ids, files, locked, name, showLocked }) 
       appState: { selectedElementIds: on ? {} : Object.fromEntries(ids.map((id) => [id, true])), selectedGroupIds: {} }, captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     });
     showLocked(on && ids.length === 1 ? ids[0] : null);
-    if (on) toast(ids.length > 1 ? 'Locked. Click one to unlock it.' : 'Locked. Click the image to unlock it.');
+    if (on) toast(ids.length > 1 ? 'Locked. Click one to unlock it.' : `Locked. Click the ${sticker ? 'sticker' : 'image'} to unlock it.`);
   };
   return (
     <>
-      <Tool name={files.length > 1 ? `Download ${files.length}` : 'Download'} icon="M10 3v9M6.5 9 10 12.5 13.5 9M4 16.5h12" disabled={busy} onClick={save} />
+      {!sticker && <Tool name={files.length > 1 ? `Download ${files.length}` : 'Download'} icon="M10 3v9M6.5 9 10 12.5 13.5 9M4 16.5h12" disabled={busy} onClick={save} />}
       {locked ? <Tool name="Unlock" icon="M5 9h10v7.5H5zM7 9V6.5a3 3 0 0 1 5.8-1" onClick={() => lock(false)} /> : <>
-        {ids.length === 1 && <Tool name="Crop" icon="M6 2.5V14h11.5M2.5 6H14v11.5" onClick={() => shortcut('Enter', 'Enter')} />}
+        {ids.length === 1 && !sticker && <Tool name="Crop" icon="M6 2.5V14h11.5M2.5 6H14v11.5" onClick={() => shortcut('Enter', 'Enter')} />}
         <Tool name="Lock" icon="M5 9h10v7.5H5zM7 9V6.5a3 3 0 0 1 6 0V9" onClick={() => lock(true)} />
         <Tool name="Duplicate" icon="M7 7h9.5v9.5H7zM13 7V3.5H3.5V13H7" onClick={() => shortcut('d', 'KeyD', MOD)} />
         <Tool name="Delete" icon="M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5" onClick={() => shortcut('Delete', 'Delete')} />
