@@ -15,7 +15,12 @@
 
   // "invite": new accounts need an invite link (the first account does not).
   // "open": anyone can create an account.
-  "vars": { "SIGNUP": "invite" }
+  // "EMAIL_FROM": the address emails come from, such as "hello@example.com", on
+  // a domain you own. Empty means the site sends no email. See "Email" in README.md.
+  "vars": { "SIGNUP": "invite", "EMAIL_FROM": "" }
+
+  // Only to send through Cloudflare instead of Resend (needs the paid plan):
+  // , "send_email": [{ "name": "EMAIL" }]
 
   // Images are kept with their board until you turn this on. R2 is about ten
   // times cheaper for lots of images. See "Lots of images" in README.md.

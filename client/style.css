@@ -82,3 +82,7 @@ select { font: inherit; color: inherit; background: #fff; border: 1px solid #a9b
   .side .brand { grid-area: 1 / 1; } .side .me { grid-area: 1 / 2; }
   .main { padding-top: 22px; } .opt { display: none; } .boards .name { width: auto; } .boards .name small { display: block; }
 }
+.wrap { overflow-wrap: anywhere; } .as { display: block; margin-bottom: 16px; }
+textarea { font: inherit; color: inherit; width: 100%; padding: 10px 12px; border: 1px solid #a9b4b1; border-radius: 8px; resize: vertical; display: block; }
+.orlink { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; }
+.ask p.err { color: #b32626; }

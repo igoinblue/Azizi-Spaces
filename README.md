@@ -39,7 +39,7 @@ Boards made with the earlier version, before accounts, keep working for anyone w
 
 ## Sign-in
 
-Email and password work with no setup. The site sends no email, so it does not check that an address belongs to the person who typed it. If someone forgets their password, the person who runs the site makes a one-time reset link under Your account.
+Email and password work with no setup. Until you set up email (next section), the site does not check that an address belongs to the person who typed it, and team admins send invite links themselves. If someone forgets their password, the person who runs the site makes a one-time reset link under Your account. That keeps working after email is set up.
 
 To add a "Continue with Google" button, which is free:
 
@@ -48,6 +48,39 @@ To add a "Continue with Google" button, which is free:
 3. Run `npx wrangler secret put GOOGLE_CLIENT_ID` and `npx wrangler secret put GOOGLE_CLIENT_SECRET`, and paste each value.
 
 This was tested against a stand-in for Google's server, not Google itself.
+
+## Email
+
+With email set up, the site sends:
+
+- **Confirmation at sign-up.** People enter their email first, and choose a name and password after opening the link. No account exists before that.
+- **Forgot your password?** A link that works once, for 1 hour.
+- **Team invites.** Up to 20 addresses at a time. Each works once, for 14 days.
+
+You need a domain you own. A `workers.dev` address cannot send email. Prices checked 30 December 2026:
+
+| Service | Cost | Notes |
+| --- | --- | --- |
+| [Resend](https://resend.com/pricing) | $0 for 3,000 a month, at most 100 a day. Then $20 a month for 50,000 | Works on Cloudflare's free plan |
+| [Cloudflare](https://developers.cloudflare.com/email-service/platform/pricing/) | 3,000 a month included in the $5 paid plan. Then $0.35 per 1,000 | In beta. On the free plan it only reaches addresses you verified yourself |
+
+Start with Resend. If you move to Cloudflare's paid plan for other reasons, Cloudflare is cheaper above 3,000 a month.
+
+**Resend**
+
+1. Create an account, add your domain, and add the DNS records it shows.
+2. Create an API key that can only send.
+3. Set `EMAIL_FROM` in `wrangler.jsonc`, for example to `hello@example.com`, using that domain.
+4. Run `npx wrangler secret put RESEND_API_KEY` and paste the key.
+5. Run `npm run deploy`.
+
+**Cloudflare**: add your domain under Email Sending in the dashboard, set `EMAIL_FROM`, uncomment `send_email` in `wrangler.jsonc`, leave `RESEND_API_KEY` unset, and deploy.
+
+Then open Your account and press **Send confirmation email**. If the settings are wrong, it shows what the email service answered. The same page tells the person who runs the site when emails stop going out.
+
+People who already have an account keep it, and can confirm their address there. To slow down abuse, the site sends at most 5 emails an hour to one address, 20 an hour asked for from one network, 100 invites a day per person and 1,000 a day in all (`MAIL` in `src/directory.js`).
+
+This was tested against a stand-in for Resend and Cloudflare's local simulator. No real email has been sent yet.
 
 ## Lots of images
 
@@ -80,7 +113,7 @@ Free plan limits, per day: about 28 hours of awake board time added up across al
 
 ```
 npm run dev     # http://localhost:8787
-npm test        # access rules, then real browsers on one board; the first time,
+npm test        # access rules, emails, then real browsers on one board; the first time,
                 # run `npx playwright install chromium`
 ```
 
@@ -93,6 +126,7 @@ npm test        # access rules, then real browsers on one board; the first time,
 | `client/account.jsx` | Sign-in, invites, your account |
 | `src/worker.js` | The front door, and each board's contents |
 | `src/directory.js` | Accounts, teams and access rules |
+| `src/mail.js` | The emails, and the services that send them |
 | `src/google.js` | Sign in with Google |
 | `src/rules.js` | What a board accepts, and which change wins |
 
@@ -100,6 +134,6 @@ To update Excalidraw, raise its version in `package.json` and run the tests.
 
 ## Not in this version
 
-Comments, voting, templates, version history, board previews, and deleting your own account. Limits per board: 50 people, 20,000 items, 5,000 images.
+Comments, voting, templates, version history, board previews, changing your email address, and deleting your own account. Limits per board: 50 people, 20,000 items, 5,000 images.
 
 Excalidraw is under the MIT license, copyright Excalidraw. The Figtree typeface is under the SIL Open Font License (`client/public/figtree-LICENSE.txt`).

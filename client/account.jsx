@@ -27,24 +27,64 @@ export function SignIn({ home, board }) {
         <Field label="Password" id="password" type="password" autoComplete="current-password" />
         <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
-      <p className="aside"><button className="link" onClick={() => setForgot(!forgot)}>Forgot your password?</button>{home.signup === 'open' ? <> New here? <a href="/signup">Create an account</a></> : null}</p>
+      <p className="aside">{home.mail ? <a href="/forgot">Forgot your password?</a> : <button className="link" onClick={() => setForgot(!forgot)}>Forgot your password?</button>}{home.signup === 'open' ? <> New here? <a href="/signup">Create an account</a></> : null}</p>
       {forgot && <p className="note">Ask the person who runs this site for a reset link. They can make one under Your account.</p>}
       {home.signup !== 'open' && <p className="note">New here? You need an invite link from someone already using this site.</p>}
     </Page>
   );
 }
 
-function SignUpForm({ invite, button, home }) {
-  const { busy, error, run } = useAction();
-  const submit = (e) => { e.preventDefault(); const name = val(e, 'name'), email = val(e, 'email'), pass = val(e, 'password'); run(async () => { long(pass); await api('POST', 'signup', { name, email, invite, key: await stretch(email, pass) }); location.href = '/'; }); };
+const Sent = ({ to, children, again }) => (
+  <div role="status"><p>We sent an email to <strong className="wrap">{to}</strong>. {children}</p><p className="note">Nothing after a few minutes? Check the spam folder, or <button className="link" onClick={again}>try again</button>.</p></div>
+);
+
+/** `to` is set when the invite was emailed, which already shows the address is theirs. */
+function SignUpForm({ invite, button, home, to }) {
+  const { busy, error, run } = useAction(), [sent, setSent] = useState(''), byMail = home.mail && !home.first && !to;
+  const submit = (e) => {
+    e.preventDefault(); const email = val(e, 'email');
+    if (byMail) return run(async () => { await api('POST', 'signup', { email, invite }); setSent(email); });
+    const name = val(e, 'name'), pass = val(e, 'password');
+    run(async () => { long(pass); await api('POST', 'signup', { name, email, invite, key: await stretch(email, pass) }); location.href = '/'; });
+  };
+  if (sent) return <Sent to={sent} again={() => setSent('')}>Open the link in it to choose your name and password. It works for 24 hours.</Sent>;
   return (
     <><Google home={home} invite={invite} />
-      <form onSubmit={submit}>
-        <Field label="Your name" id="name" maxLength={40} autoComplete="name" autoFocus />
-        <Field label="Email" id="email" type="email" autoComplete="username" />
-        <Field label="Password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." />
-        <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'One moment…' : button}</button>
+      <form onSubmit={submit} key={byMail ? 'mail' : 'full'}>
+        {!byMail && <Field label="Your name" id="name" maxLength={40} autoComplete="name" autoFocus />}
+        <Field label="Email" id="email" type="email" autoComplete="username" autoFocus={byMail} defaultValue={to} readOnly={!!to} hint={byMail ? 'We will send you a link to confirm it.' : undefined} />
+        {!byMail && <Field label="Password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." />}
+        <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'One moment…' : byMail ? 'Continue' : button}</button>
       </form></>
+  );
+}
+
+export function Forgot() {
+  const { busy, error, run } = useAction(), [sent, setSent] = useState('');
+  const submit = (e) => { e.preventDefault(); const email = val(e, 'email'); run(async () => { await api('POST', 'forgot', { email }); setSent(email); }); };
+  if (sent) return <Page title="Check your email"><p>If <strong className="wrap">{sent}</strong> has an account here, we sent it a link to choose a new password. The link works for 1 hour.</p><p className="note">Nothing after a few minutes? Check the spam folder, or <button className="link" onClick={() => setSent('')}>try again</button>.</p><p><a href="/signin">Back to sign in</a></p></Page>;
+  return (
+    <Page title="Forgot your password?"><p>Enter your email and we will send you a link to choose a new one.</p>
+      <form onSubmit={submit}><Field label="Email" id="email" type="email" autoComplete="username" autoFocus /><Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'Sending…' : 'Send link'}</button></form>
+      <p className="aside"><a href="/signin">Back to sign in</a></p></Page>
+  );
+}
+
+/** Where the link in a confirmation email leads. */
+export function Confirm({ token, home }) {
+  const [c, setC] = useState(null), [bad, setBad] = useState(''), [done, setDone] = useState(false), { busy, error, run } = useAction();
+  useEffect(() => { api('POST', `confirm/${token}`, {}).then(setC, (e) => setBad(e.message)); }, [token]);
+  if (bad) return <Page title="This link does not work"><p>{bad}</p><p><a href="/">{home.me ? 'Go to your boards' : 'Sign in'}</a></p></Page>;
+  if (!c) return null;
+  if (done) return <Page title="Email confirmed"><p>Thank you. <a href="/">{home.me ? 'Go to your boards' : 'Sign in'}</a></p></Page>;
+  if (!c.signup) return <Page title="Confirm your email"><p>Is <strong className="wrap">{c.email}</strong> your email address?</p><Err>{error}</Err><button className="primary big" disabled={busy} onClick={() => run(async () => { await api('POST', `confirm/${token}`, { go: true }); setDone(true); })}>Yes, confirm it</button></Page>;
+  const submit = (e) => { e.preventDefault(); const name = val(e, 'name'), pass = val(e, 'password'); run(async () => { await api('POST', `confirm/${token}`, { go: true, name, key: await stretch(c.email, long(pass)) }); location.href = '/'; }); };
+  return (
+    <Page title="Finish your account"><form onSubmit={submit}>
+      <Field label="Email" id="email" type="email" value={c.email} readOnly autoComplete="username" />
+      <Field label="Your name" id="name" maxLength={40} autoComplete="name" autoFocus />
+      <Field label="Password" id="password" type="password" autoComplete="new-password" hint="At least 10 characters." />
+      <Err>{error}</Err><button className="primary big" disabled={busy}>{busy ? 'One moment…' : 'Create account'}</button></form></Page>
   );
 }
 
@@ -52,7 +92,7 @@ export function SignUp({ home }) {
   if (home.signup !== 'open') return <Page title="You need an invite"><p>Ask someone who already uses this site for an invite link. Already have an account? <a href="/signin">Sign in</a></p></Page>;
   return (
     <Page title={home.first ? `Set up ${brand.name}` : 'Create an account'}>
-      {home.first && <p>This is the first account, so it will run the site: it can make password reset links for other people.</p>}
+      {home.first && <p>This is the first account, so it will run the site: it can help people who cannot sign in.</p>}
       <SignUpForm home={home} button="Create account" />
       {!home.first && <p className="aside">Already have an account? <a href="/signin">Sign in</a></p>}
     </Page>
@@ -61,7 +101,7 @@ export function SignUp({ home }) {
 
 export function Invite({ token, home }) {
   const [inv, setInv] = useState(null), [bad, setBad] = useState(''), [mode, setMode] = useState('new'), { busy, error, run } = useAction();
-  useEffect(() => { api('GET', `invites/${token}`).then(setInv, (e) => setBad(e.message)); }, [token]);
+  useEffect(() => { api('GET', `invites/${token}`).then((i) => { setInv(i); if (i.known) setMode('old'); }, (e) => setBad(e.message)); }, [token]);
   if (bad) return <Page title="This invite does not work"><p>{bad}</p><p><a href="/">Go to your boards</a></p></Page>;
   if (!inv) return null;
   const accept = () => run(async () => { const { team } = await api('POST', `invites/${token}`, {}); location.href = `/t/${team}`; });
@@ -71,8 +111,8 @@ export function Invite({ token, home }) {
       <p>{inv.by ? `${inv.by} invited you` : 'You are invited'} to work on boards together in {brand.name}.</p>
       {home.me ? (inv.joined ? <p>You are already in this team. <a href={`/t/${inv.team}`}>Open it</a></p>
         : <><Err>{error}</Err><button className="primary big" disabled={busy} onClick={accept}>Join as {home.me.name}</button></>)
-        : mode === 'new' ? <><SignUpForm home={home} invite={token} button="Create account and join" /><p className="aside">Already have an account? <button className="link" onClick={() => setMode('old')}>Sign in and join</button></p></>
-          : <><form onSubmit={signIn}><Field label="Email" id="email" type="email" autoComplete="username" autoFocus /><Field label="Password" id="password" type="password" autoComplete="current-password" /><Err>{error}</Err><button className="primary big" disabled={busy}>Sign in and join</button></form><p className="aside">New here? <button className="link" onClick={() => setMode('new')}>Create an account</button></p></>}
+        : mode === 'new' ? <><SignUpForm home={home} invite={token} to={inv.email} button="Create account and join" /><p className="aside">Already have an account? <button className="link" onClick={() => setMode('old')}>Sign in and join</button></p></>
+          : <><form onSubmit={signIn}><Field label="Email" id="email" type="email" autoComplete="username" defaultValue={inv.email} autoFocus={!inv.email} /><Field label="Password" id="password" type="password" autoComplete="current-password" autoFocus={!!inv.email} /><Err>{error}</Err><button className="primary big" disabled={busy}>Sign in and join</button></form><p className="aside">{home.mail && <a href="/forgot">Forgot your password?</a>} {!inv.known && <>New here? <button className="link" onClick={() => setMode('new')}>Create an account</button></>}</p></>}
     </Page>
   );
 }
@@ -92,12 +132,14 @@ export function Reset({ token }) {
 }
 
 export function Account({ home }) {
-  const { me } = home, name = useAction(), pass = useAction(), reset = useAction(), [link, setLink] = useState(null);
+  const { me } = home, name = useAction(), pass = useAction(), reset = useAction(), mail = useAction(), [asked, setAsked] = useState(false), [link, setLink] = useState(null);
   const saveName = (e) => { e.preventDefault(); const v = val(e, 'name'); name.run(async () => { await api('PATCH', 'me', { name: v }); toast('Name saved.'); }); };
   const savePass = (e) => { e.preventDefault(); const f = e.currentTarget, now = me.pass ? val(e, 'current') : '', next = val(e, 'next'); pass.run(async () => { long(next); await api('PATCH', 'me', { ...(me.pass ? { current: await stretch(me.email, now) } : {}), key: await stretch(me.email, next) }); f.reset(); toast('Password saved. Other devices are signed out.'); }); };
   const makeReset = (e) => { e.preventDefault(); const v = val(e, 'who'); reset.run(async () => { const r = await api('POST', 'reset-links', { email: v }); setLink({ name: r.name, url: `${location.origin}/reset/${r.token}` }); }); };
   return (
-    <main className="door wide"><Brand /><h1>Your account</h1><p>{me.email}</p>
+    <main className="door wide"><Brand /><h1>Your account</h1><p>{me.email}{home.mail && me.verified ? ' (confirmed)' : ''}</p>
+      {home.mail && !me.verified && <div className="banner"><p role="status">{asked ? 'We sent you a link. Open it to confirm your email.' : 'Your email is not confirmed yet.'}{mail.error && <> <span className="err">{mail.error}</span></>}</p>{!asked && <button className="line" disabled={mail.busy} onClick={() => mail.run(async () => { await api('POST', 'confirm-email', {}); setAsked(true); })}>Send confirmation email</button>}</div>}
+      {home.mailProblem && <section><h2>Emails are not going out</h2><p>The last one failed on {new Date(home.mailProblem.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. The email service said: {home.mailProblem.why}</p></section>}
       <section><h2>Name</h2><form onSubmit={saveName}><Field label="Shown to people you work with" id="name" defaultValue={me.name} maxLength={40} /><Err>{name.error}</Err><button className="primary">Save name</button></form></section>
       {home.google && <section><h2>Google</h2>{me.google ? <p>You can sign in with Google.</p> : <a className="google" href="/api/google/start">Connect Google</a>}</section>}
       <section><h2>{me.pass ? 'Change password' : 'Add a password'}</h2><form onSubmit={savePass}><input type="hidden" autoComplete="username" value={me.email} readOnly />

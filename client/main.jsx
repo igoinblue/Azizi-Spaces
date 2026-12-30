@@ -1,7 +1,7 @@
 import './style.css';
 import { createRoot } from 'react-dom/client';
 import { api } from './api.js';
-import { Account, Invite, Reset, SignIn, SignUp } from './account.jsx';
+import { Account, Confirm, Forgot, Invite, Reset, SignIn, SignUp } from './account.jsx';
 import { Teams } from './teams.jsx';
 import { brand } from './brand.js';
 import { prefs } from './ui.js';
@@ -20,6 +20,8 @@ async function start() {
   if (board) return (await import('./board.jsx')).openBoard(root, arg, home);
   if (page === 'invite' && arg) return root.render(<Invite token={arg} home={home} />);
   if (page === 'reset' && arg) return root.render(<Reset token={arg} />);
+  if (page === 'confirm' && arg) return root.render(<Confirm token={arg} home={home} />);
+  if (page === 'forgot' && home.mail) return root.render(<Forgot />);
   if (!me) return root.render(page === 'signup' || home.first ? <SignUp home={home} /> : <SignIn home={home} board={/^[A-Za-z0-9]{22}$/.test(new URLSearchParams(location.search).get('board') ?? '') ? new URLSearchParams(location.search).get('board') : ''} />);
   if (page === 'account') return root.render(<Account home={home} />);
   if (page === 't' && arg) return root.render(<Teams home={home} teamId={arg} view={['recent', 'starred', 'trash', 'members'].includes(sub) ? sub : 'all'} />);

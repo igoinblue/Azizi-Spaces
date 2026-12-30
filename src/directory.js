@@ -1,8 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
+import { letters, mailReady, send } from './mail.js';
 
 const DAY = 86_400_000;
-const SESSION_DAYS = 60, INVITE_DAYS = 14, RESET_HOURS = 24, TRASH_DAYS = 30;
+const SESSION_DAYS = 60, INVITE_DAYS = 14, RESET_HOURS = 24, MAILED_RESET_HOURS = 1, CONFIRM_HOURS = 24, TRASH_DAYS = 30;
 const LIMITS = { teamsPerPerson: 50, boardsPerTeam: 2000, membersPerTeam: 500 };
+// Emails: to one address per hour, asked for from one network per hour, team invites per person per day, and in all per day.
+const MAIL = { address: 5, network: 20, invites: 100, all: 1000, atOnce: 20 };
 const ID = /^[A-Za-z0-9]{22}$/;
 const RANK = { none: 0, view: 1, edit: 2, manage: 3 };
 export const best = (...roles) => roles.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'none');
@@ -47,7 +50,14 @@ export class Directory extends DurableObject {
       CREATE TABLE IF NOT EXISTS boards (id TEXT PRIMARY KEY, team TEXT NOT NULL, owner TEXT NOT NULL, title TEXT NOT NULL, team_access TEXT NOT NULL, link_access TEXT NOT NULL, created INTEGER, updated INTEGER, trashed INTEGER) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS boards_team ON boards (team);
       CREATE TABLE IF NOT EXISTS board_people (board TEXT, user TEXT, role TEXT NOT NULL, PRIMARY KEY (board, user)) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS visits (user TEXT, board TEXT, at INTEGER, star INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, board)) WITHOUT ROWID;`);
+      CREATE TABLE IF NOT EXISTS visits (user TEXT, board TEXT, at INTEGER, star INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, board)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS confirms (hash TEXT PRIMARY KEY, email TEXT NOT NULL, user TEXT, invite TEXT, expires INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS mailed (n INTEGER PRIMARY KEY, who TEXT NOT NULL, at INTEGER);`);
+    // Added after the first release. "verified": we know the address is theirs.
+    const has = (table, column) => this.all(`PRAGMA table_info(${table})`).some((c) => c.name === column);
+    if (!has('users', 'verified')) { this.run('ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0'); this.run('UPDATE users SET verified = 1 WHERE pass IS NULL'); } // no password: made by Google sign-in
+    if (!has('resets', 'mailed')) this.run('ALTER TABLE resets ADD COLUMN mailed INTEGER NOT NULL DEFAULT 0');
+    if (!has('invites', 'email')) this.run('ALTER TABLE invites ADD COLUMN email TEXT');
   }
 
   all(q, ...a) { return this.sql.exec(q, ...a).toArray(); }
@@ -68,7 +78,7 @@ export class Directory extends DurableObject {
   }
   async whoIs(token) {
     if (!token) return null;
-    return this.one('SELECT u.id, u.email, u.name, u.owner, u.google IS NOT NULL AS google, u.pass IS NOT NULL AS pass FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ? AND s.expires > ?', await sha(token), Date.now()) ?? null;
+    return this.one('SELECT u.id, u.email, u.name, u.owner, u.verified, u.google IS NOT NULL AS google, u.pass IS NOT NULL AS pass FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ? AND s.expires > ?', await sha(token), Date.now()) ?? null;
   }
   /** Asked by the front door for every live connection and image request. */
   async access(token, boardId, visiting = false) {
@@ -116,6 +126,8 @@ export class Directory extends DurableObject {
       case 'GET me': return this.home(me);
       case 'POST signup': return this.signup(ctx);
       case 'POST signin': return this.signin(ctx);
+      case 'POST forgot': return this.forgot(ctx);
+      case 'POST confirm': return this.confirm(a, ctx);
       case 'POST reset': return this.finishReset(a, ctx);
       case 'GET invites': return this.showInvite(a, me);
       case 'GET boards': return this.showBoard(a, me);
@@ -124,11 +136,12 @@ export class Directory extends DurableObject {
     if (!me) stop(401, 'Sign in first.');
     switch (key) {
       case 'PATCH me': return this.updateMe(me, body);
+      case 'POST confirm-email': return this.askConfirm(me, ctx.url);
       case 'POST reset-links': return this.makeReset(me, body);
       case 'POST invites': return this.acceptInvite(a, me);
       case 'POST teams':
         if (!a) return this.createTeam(me, body);
-        if (b === 'invites') return this.makeInvite(a, me, body);
+        if (b === 'invites') return body.emails === undefined ? this.makeInvite(a, me, body) : this.mailInvites(a, me, body, ctx.url);
         if (b === 'boards') return this.createBoard(a, me, body);
         break;
       case 'GET teams': return this.showTeam(a, me);
@@ -152,7 +165,7 @@ export class Directory extends DurableObject {
   home(me) {
     const open = this.env.SIGNUP === 'open', first = !this.one('SELECT 1 FROM users LIMIT 1');
     return {
-      me: me && { ...me, owner: !!me.owner, google: !!me.google, pass: !!me.pass }, google: !!(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET), signup: open || first ? 'open' : 'invite', first,
+      me: me && { ...me, owner: !!me.owner, google: !!me.google, pass: !!me.pass, verified: !!me.verified }, mail: mailReady(this.env), mailProblem: me?.owner ? this.ctx.storage.kv.get('mailProblem') : undefined, google: !!(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET), signup: open || first ? 'open' : 'invite', first,
       teams: me ? this.all('SELECT t.id, t.name, m.role FROM members m JOIN teams t ON t.id = m.team WHERE m.user = ? ORDER BY t.name COLLATE NOCASE', me.id) : [],
     };
   }
@@ -162,19 +175,28 @@ export class Directory extends DurableObject {
     this.run('INSERT INTO sessions (hash, user, expires) VALUES (?, ?, ?)', await sha(token), user, now + SESSION_DAYS * DAY);
     return token;
   }
-  validInvite(token) {
-    return token ? this.one('SELECT i.*, t.name AS teamName FROM invites i JOIN teams t ON t.id = i.team WHERE i.token = ? AND i.expires > ?', String(token), Date.now()) : undefined;
+  /**
+   * An invite is either a link anyone may use until it expires, or was emailed
+   * to one person. Whoever holds an emailed one has shown the address is theirs,
+   * so only its hash is kept: a team admin must not be able to read it.
+   */
+  async validInvite(token) {
+    if (!token) return undefined;
+    return this.one('SELECT i.*, t.name AS teamName FROM invites i JOIN teams t ON t.id = i.team WHERE ((i.token = ? AND i.email IS NULL) OR (i.token = ? AND i.email IS NOT NULL)) AND i.expires > ?', String(token), await sha(String(token)), Date.now());
   }
+  isFirst() { return !this.one('SELECT 1 FROM users LIMIT 1'); }
+  mayJoin(inv) { if (!inv && !this.isFirst() && this.env.SIGNUP !== 'open') stop(403, 'You need an invite link to create an account here.'); }
   /** Until the site is set to open, new accounts need an invite. The very first account runs the site. */
-  addUser({ email: address, name, pass = null, salt = null, google = null, invite }) {
-    const first = !this.one('SELECT 1 FROM users LIMIT 1'), inv = this.validInvite(invite);
-    if (!first && !inv && this.env.SIGNUP !== 'open') stop(403, 'You need an invite link to create an account here.');
+  addUser({ email: address, name, pass = null, salt = null, google = null, verified = false, inv }) {
+    this.mayJoin(inv);
+    const first = this.isFirst();
     if (this.one('SELECT 1 FROM users WHERE email = ?', address)) stop(409, 'There is already an account with that email. Sign in instead.');
     const id = randomId();
     this.tx(() => {
-      this.run('INSERT INTO users (id, email, name, pass, salt, google, owner, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, address, name, pass, salt, google, first ? 1 : 0, Date.now());
+      this.run('INSERT INTO users (id, email, name, pass, salt, google, owner, created, verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, address, name, pass, salt, google, first ? 1 : 0, Date.now(), verified ? 1 : 0);
       if (inv) this.join(inv, id);
       else this.createTeam({ id }, { name: `${name}'s team` });
+      this.run('DELETE FROM confirms WHERE email = ?', address);
     });
     return id;
   }
@@ -184,12 +206,83 @@ export class Directory extends DurableObject {
     if (t && t.until > now && t.n >= max) stop(429, 'Too many tries. Wait a few minutes, then try again.');
     if (count) this.tries.set(key, t && t.until > now ? { ...t, n: t.n + 1 } : { n: 1, until: now + minutes * 60_000 });
   }
-  async signup({ body, ip }) {
+  async signup({ body, ip, url }) {
     this.slow(`up ${ip}`, 30, 60);
-    const address = email(body.email), name = text(body.name, 'your name', 40), key = passKey(body.key), salt = randomId();
-    const pass = await sha(`${salt}:${key}`);
-    const id = this.addUser({ email: address, name, pass, salt, invite: body.invite });
+    const address = email(body.email), inv = await this.validInvite(body.invite), invited = inv?.email === address;
+    this.mayJoin(inv);
+    // The first account skips the email, so a mistake in the email settings cannot lock its owner out.
+    if (mailReady(this.env) && !invited && !this.isFirst()) return this.startSignup(address, inv && body.invite, ip, url);
+    const id = await this.newPerson(address, body, { inv, verified: invited });
+    if (mailReady(this.env) && !invited) this.ctx.waitUntil(this.askConfirm({ id, email: address }, url).catch(() => {}));
     return { session: await this.newSession(id) };
+  }
+  async newPerson(address, body, more) {
+    const name = text(body.name, 'your name', 40), key = passKey(body.key), salt = randomId();
+    return this.addUser({ email: address, name, salt, pass: await sha(`${salt}:${key}`), ...more });
+  }
+  /**
+   * Nothing is created, and no password is taken, until the link in the email is
+   * opened. Otherwise someone could prepare an account in another person's name,
+   * with a password they know. The answer never says whether the address is known.
+   */
+  async startSignup(address, invite, ip, url) {
+    this.mayMail(address, ip);
+    const token = await this.newConfirm(address, null, invite || null);
+    const known = this.one('SELECT 1 FROM users WHERE email = ?', address);
+    if (known) this.run('DELETE FROM confirms WHERE email = ? AND user IS NULL', address);
+    this.ctx.waitUntil(this.mail(address, known ? letters.exists(`${url.origin}/signin`) : letters.signup(`${url.origin}/confirm/${token}`)));
+    return { sent: true };
+  }
+  async newConfirm(address, user, invite = null) {
+    const token = randomId(43), now = Date.now();
+    this.run('DELETE FROM confirms WHERE expires < ?', now);
+    this.run('INSERT INTO confirms (hash, email, user, invite, expires) VALUES (?, ?, ?, ?, ?)', await sha(token), address, user, invite, now + CONFIRM_HOURS * 3_600_000);
+    return token;
+  }
+  /** Someone with an account from before emails were set up confirms their address. */
+  async askConfirm(me, url) {
+    if (!mailReady(this.env)) stop(400, 'This site does not send email.');
+    if (me.verified) return { sent: true };
+    this.mayMail(me.email);
+    if (!(await this.mail(me.email, letters.confirm(`${url.origin}/confirm/${await this.newConfirm(me.email, me.id)}`)))) stop(502, `The email could not be sent. ${me.owner ? this.ctx.storage.kv.get('mailProblem')?.why ?? '' : 'Try again later.'}`.trim());
+    return { sent: true };
+  }
+  /** Asked twice: first to see what the link is for, then, after a press of a button, to do it. Mail scanners open links by themselves. */
+  async confirm(token, { body, ip }) {
+    this.slow(`cf ${ip}`, 60, 15);
+    const hash = await sha(String(token)), c = this.one('SELECT * FROM confirms WHERE hash = ? AND expires > ?', hash, Date.now());
+    if (!c) stop(404, 'This link has expired or was already used. If you already have an account, sign in. If not, sign up again to get a new link.');
+    if (!body.go) return { email: c.email, signup: !c.user };
+    if (c.user) { this.run('UPDATE users SET verified = 1 WHERE id = ? AND email = ?', c.user, c.email); this.run('DELETE FROM confirms WHERE user = ?', c.user); return; }
+    return { session: await this.newSession(await this.newPerson(c.email, body, { verified: true, inv: await this.validInvite(c.invite) })) };
+  }
+  async forgot({ body, ip, url }) {
+    if (!mailReady(this.env)) stop(400, 'This site does not send email. Ask the person who runs it for a reset link.');
+    const address = email(body.email), token = randomId(43), hash = await sha(token), now = Date.now();
+    this.mayMail(address, ip);
+    const u = this.one('SELECT id FROM users WHERE email = ?', address);
+    this.run('DELETE FROM resets WHERE expires < ?', now);
+    if (u) { // the answer is the same either way
+      this.run('INSERT INTO resets (hash, user, expires, mailed) VALUES (?, ?, ?, 1)', hash, u.id, now + MAILED_RESET_HOURS * 3_600_000);
+      this.ctx.waitUntil(this.mail(address, letters.reset(`${url.origin}/reset/${token}`)));
+    }
+    return { sent: true };
+  }
+
+  // ---------- email ----------
+  /** Counted in the database, not in memory, so waiting for the site to sleep does not reset it. */
+  mayMail(address, ip, inviter) {
+    const now = Date.now(), count = (who, hours) => this.one('SELECT COUNT(*) AS n FROM mailed WHERE who = ? AND at > ?', who, now - hours * 3_600_000).n;
+    this.run('DELETE FROM mailed WHERE at < ?', now - DAY);
+    if (count(`to ${address}`, 1) >= MAIL.address) stop(429, 'We already sent several emails to that address. Check the spam folder, or try again in an hour.');
+    if ((ip && count(`ip ${ip}`, 1) >= MAIL.network) || (inviter && count(`by ${inviter}`, 24) >= MAIL.invites) || count('all', 24) >= MAIL.all) stop(429, 'Too many emails have been sent. Try again later.');
+    for (const who of [`to ${address}`, 'all', ip && `ip ${ip}`, inviter && `by ${inviter}`]) if (who) this.run('INSERT INTO mailed (who, at) VALUES (?, ?)', who, now);
+  }
+  /** Says whether the email was handed over. The last failure is kept to show the person who runs the site. */
+  async mail(to, letter) {
+    const { kv } = this.ctx.storage;
+    try { await send(this.env, to, letter); if (kv.get('mailProblem')) kv.delete('mailProblem'); return true; }
+    catch (e) { console.error('Email failed:', e); kv.put('mailProblem', { at: Date.now(), why: String(e.message).slice(0, 300) }); return false; }
   }
   async signin({ body, ip }) {
     const address = email(body.email), key = passKey(body.key), wrong = () => stop(401, 'That email and password do not match.');
@@ -212,7 +305,9 @@ export class Directory extends DurableObject {
       if (known) return { session: await this.newSession(known.id) };
       // Emails typed at sign-up are not checked, so an email match alone must not link accounts.
       if (this.one('SELECT 1 FROM users WHERE email = ?', address)) stop(409, 'That email already has an account with a password. Sign in with the password, then connect Google under Your account.');
-      return { session: await this.newSession(this.addUser({ email: address, name: (name || address.split('@')[0]).slice(0, 40), google: sub, invite })) };
+      const inv = await this.validInvite(invite);
+      const id = this.addUser({ email: address, name: (name || address.split('@')[0]).slice(0, 40), google: sub, verified: true, inv });
+      return { session: await this.newSession(id), next: inv?.email ? `/t/${inv.team}` : undefined }; // an emailed invite is used up by now
     } catch (e) { if (e instanceof Problem) return { error: e.message }; throw e; }
   }
   async updateMe(me, body) {
@@ -242,10 +337,12 @@ export class Directory extends DurableObject {
   }
   async finishReset(token, { body, ip }) {
     this.slow(`rs ${ip}`, 20, 15);
-    const r = this.one('SELECT r.user, u.email FROM resets r JOIN users u ON u.id = r.user WHERE r.hash = ? AND r.expires > ?', await sha(String(token)), Date.now());
+    const r = this.one('SELECT r.user, r.mailed, u.email FROM resets r JOIN users u ON u.id = r.user WHERE r.hash = ? AND r.expires > ?', await sha(String(token)), Date.now());
     if (!r) stop(404, 'This link has expired or was already used. Ask for a new one.');
     if (body.key === undefined) return { email: r.email }; // the browser needs it to stretch the password
-    return { session: await this.setPassword(r.user, passKey(body.key)) };
+    const key = passKey(body.key);
+    if (r.mailed) this.run('UPDATE users SET verified = 1 WHERE id = ?', r.user);
+    return { session: await this.setPassword(r.user, key) };
   }
 
   // ---------- teams ----------
@@ -268,27 +365,49 @@ export class Directory extends DurableObject {
     return {
       ...this.one('SELECT id, name FROM teams WHERE id = ?', id), role, boards,
       members: this.all('SELECT u.id, u.name, u.email, m.role, m.joined FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE', id),
-      invites: role === 'admin' ? this.all('SELECT token, role, expires FROM invites WHERE team = ? AND expires > ? ORDER BY expires', id, Date.now()) : [],
+      invites: role === 'admin' ? this.all('SELECT token, role, email, expires FROM invites WHERE team = ? AND expires > ? ORDER BY expires', id, Date.now()) : [],
     };
   }
   makeInvite(team, me, body) {
     this.admin(team, me);
     const role = oneOf(body.role, ['member', 'admin']), token = randomId(), now = Date.now();
     this.run('DELETE FROM invites WHERE expires < ?', now);
-    if (this.all('SELECT 1 FROM invites WHERE team = ?', team).length >= 50) stop(400, 'There are too many open invite links. Turn some off first.');
+    if (this.all('SELECT 1 FROM invites WHERE team = ? AND email IS NULL', team).length >= 50) stop(400, 'There are too many open invite links. Turn some off first.');
     this.run('INSERT INTO invites (token, team, role, by, expires) VALUES (?, ?, ?, ?, ?)', token, team, role, me.id, now + INVITE_DAYS * DAY);
     return { token, role, expires: now + INVITE_DAYS * DAY };
   }
-  showInvite(token, me) {
-    const i = this.validInvite(token) ?? stop(404, 'This invite link has expired or was turned off. Ask for a new one.');
-    return { team: i.team, name: i.teamName, by: this.one('SELECT name FROM users WHERE id = ?', i.by)?.name, joined: !!(me && this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', i.team, me.id)) };
+  async mailInvites(team, me, body, url) {
+    this.admin(team, me);
+    if (!mailReady(this.env)) stop(400, 'This site does not send email. Make an invite link instead.');
+    if (!me.verified) stop(403, 'Confirm your own email first, under Your account.');
+    const role = oneOf(body.role, ['member', 'admin']), to = [...new Set((Array.isArray(body.emails) ? body.emails : []).map(email))];
+    if (!to.length || to.length > MAIL.atOnce) stop(400, `Enter between 1 and ${MAIL.atOnce} email addresses.`);
+    const name = this.one('SELECT name FROM teams WHERE id = ?', team).name, sent = [], failed = [];
+    for (const address of to) {
+      try {
+        if (this.one('SELECT 1 FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? AND u.email = ?', team, address)) stop(409, 'Already in this team.');
+        this.mayMail(address, null, me.id);
+        const token = randomId(43), hash = await sha(token), now = Date.now();
+        this.run('INSERT INTO invites (token, team, role, by, expires, email) VALUES (?, ?, ?, ?, ?, ?)', hash, team, role, me.id, now + INVITE_DAYS * DAY, address);
+        if (!(await this.mail(address, letters.invite(`${url.origin}/invite/${token}`, me.name, name)))) { this.run('DELETE FROM invites WHERE token = ?', hash); stop(502, 'The email could not be sent.'); }
+        this.run('DELETE FROM invites WHERE team = ? AND email = ? AND token != ?', team, address, hash); // the newest one replaces the rest
+        sent.push(address);
+      } catch (e) { if (!(e instanceof Problem)) throw e; failed.push({ email: address, why: e.message }); }
+    }
+    return { sent, failed };
+  }
+  async showInvite(token, me) {
+    const i = (await this.validInvite(token)) ?? stop(404, 'This invite has expired, was turned off or was already used. Ask for a new one.');
+    return { team: i.team, name: i.teamName, by: this.one('SELECT name FROM users WHERE id = ?', i.by)?.name, joined: !!(me && this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', i.team, me.id)),
+      ...(i.email ? { email: i.email, known: !!this.one('SELECT 1 FROM users WHERE email = ?', i.email) } : {}) };
   }
   join(invite, user) {
     if (this.all('SELECT 1 FROM members WHERE team = ?', invite.team).length >= LIMITS.membersPerTeam) stop(400, 'That team is full.');
     this.run('INSERT OR IGNORE INTO members (team, user, role, joined) VALUES (?, ?, ?, ?)', invite.team, user, invite.role, Date.now());
+    if (invite.email) this.run('DELETE FROM invites WHERE token = ?', invite.token); // meant for one person
   }
   async acceptInvite(token, me) {
-    const i = this.validInvite(token) ?? stop(404, 'This invite link has expired or was turned off. Ask for a new one.');
+    const i = (await this.validInvite(token)) ?? stop(404, 'This invite has expired, was turned off or was already used. Ask for a new one.');
     this.join(i, me.id);
     await this.recheck(this.visitedBy(me.id, i.team));
     return { team: i.team };

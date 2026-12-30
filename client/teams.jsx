@@ -49,7 +49,7 @@ export function Teams({ home, teamId, view }) {
         <a className="me" href="/account"><Avatar name={home.me.name} /><span>{home.me.name}</span></a>
       </nav>
       <main className="main">
-        {team && (view === 'members' ? <Members team={team} me={home.me} load={load} /> : <>
+        {team && (view === 'members' ? <Members team={team} me={home.me} mail={home.mail} load={load} /> : <>
           <header><h1>{here}</h1><div className="actions"><button className="line" disabled={busy} onClick={() => create('none')}>New private board</button><button className="primary" disabled={busy} onClick={() => create('edit')}>New board</button></div></header>
           <OldBoards teamId={teamId} load={load} teamName={team.name} />
           {(team.boards.length > 0) && <input className="search" type="search" id="find" placeholder="Search by board or owner" aria-label="Search boards" value={find} onChange={(e) => setFind(e.target.value)} />}
@@ -72,7 +72,7 @@ function OldBoards({ teamId, teamName, load }) {
   return <div className="banner"><p>You opened {old.length === 1 ? '1 board' : `${old.length} boards`} here before accounts existed. Anyone with {old.length === 1 ? 'its link' : 'their links'} can still edit until you change that under Share.</p><button className="line" disabled={busy} onClick={add}>Add to {teamName}</button></div>;
 }
 
-function Members({ team, me, load }) {
+function Members({ team, me, mail, load }) {
   const admin = team.role === 'admin', [inviting, setInviting] = useState(false), { run, error } = useAction();
   useEffect(() => { if (error) toast(error); }, [error]);
   const act = (f, done) => run(async () => { await f(); if (done) toast(done); await load(); });
@@ -89,20 +89,28 @@ function Members({ team, me, load }) {
           <td className="end">{m.id === me.id ? <button className="quiet" onClick={leave}>Leave</button> : admin && <button className="quiet" onClick={() => remove(m)}>Remove</button>}</td></tr>)}
       </tbody></table>
       <p className="empty">Admins invite and remove people and change the team. They cannot open someone else’s private board.</p>
-      {admin && team.invites.length > 0 && <section><h2>Open invite links</h2><ul className="invites">{team.invites.map((i) => <li key={i.token}><span>Joins as {i.role === 'admin' ? 'an admin' : 'a member'}. Works until {new Date(i.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.</span><span><button className="quiet" onClick={() => navigator.clipboard.writeText(`${location.origin}/invite/${i.token}`).then(() => toast('Link copied.'))}>Copy</button><button className="quiet" onClick={() => act(() => api('DELETE', `teams/${team.id}/invites/${i.token}`), 'Link turned off.')}>Turn off</button></span></li>)}</ul></section>}
+      {admin && team.invites.length > 0 && <section><h2>Open invites</h2><ul className="invites">{team.invites.map((i) => <li key={i.token}><span className="wrap">{i.email ? <><strong>{i.email}</strong> joins</> : 'Link. Joins'} as {i.role === 'admin' ? 'an admin' : 'a member'}. Works until {new Date(i.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.</span><span>{!i.email && <button className="quiet" onClick={() => navigator.clipboard.writeText(`${location.origin}/invite/${i.token}`).then(() => toast('Link copied.'))}>Copy</button>}<button className="quiet" onClick={() => act(() => api('DELETE', `teams/${team.id}/invites/${i.token}`), i.email ? 'Invite cancelled.' : 'Link turned off.')}>{i.email ? 'Cancel' : 'Turn off'}</button></span></li>)}</ul></section>}
       {admin && <section className="foot"><button className="line" onClick={rename}>Rename team</button><button className="danger" onClick={erase}>Delete team</button></section>}
-      {inviting && <InviteDialog team={team} onClose={() => { setInviting(false); load(); }} />}
+      {inviting && <InviteDialog team={team} mail={mail} onClose={() => { setInviting(false); load(); }} />}
     </>
   );
 }
 
-function InviteDialog({ team, onClose }) {
-  const [role, setRole] = useState('member'), [link, setLink] = useState(null), { busy, error, run } = useAction();
+function InviteDialog({ team, mail, onClose }) {
+  const [role, setRole] = useState('member'), [link, setLink] = useState(null), [emails, setEmails] = useState(''), [done, setDone] = useState(null), { busy, error, run } = useAction();
+  const path = `teams/${team.id}/invites`, list = emails.split(/[\s,;]+/).filter(Boolean);
+  const submit = (e) => { e.preventDefault(); run(async () => { const r = await api('POST', path, { role, emails: list }); setDone(r); setEmails(r.failed.map((f) => f.email).join('\n')); }); };
   return (
     <Dialog title={`Invite people to ${team.name}`} onClose={onClose}>
-      <p>Make a link and send it to them however you like. Anyone who has it can join for 14 days, unless you turn it off.</p>
-      {link ? <CopyLink url={link} done="Invite link copied." /> : <div className="pair"><label>They join as <select value={role} onChange={(e) => setRole(e.target.value)}><option value="member">Member</option><option value="admin">Admin</option></select></label><button className="primary" disabled={busy} onClick={() => run(async () => setLink(`${location.origin}/invite/${(await api('POST', `teams/${team.id}/invites`, { role })).token}`))}>Make invite link</button></div>}
-      {error && <p className="err">{error}</p>}
+      <label className="as">They join as <select value={role} onChange={(e) => { setRole(e.target.value); setLink(null); }}><option value="member">Member</option><option value="admin">Admin</option></select></label>
+      {mail && <form onSubmit={submit}>
+        <label className="field"><span>Email addresses</span><textarea id="emails" rows={3} required autoFocus value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="One per line, or separated by commas" /></label>
+        {done && <div role="status">{done.sent.length > 0 && <p>Sent to {done.sent.join(', ')}.</p>}{done.failed.map((f) => <p className="err" key={f.email}>{f.email}: {f.why}</p>)}</div>}
+        <button className="primary" disabled={busy || !list.length}>{busy ? 'Sending…' : list.length > 1 ? `Send ${list.length} invites` : 'Send invite'}</button>
+      </form>}
+      {error && <p className="err" role="alert">{error}</p>}
+      <div className={mail ? 'orlink' : ''}><p>{mail ? 'Or make a link and send it yourself.' : 'Make a link and send it to them however you like.'} Anyone who has it can join for 14 days, unless you turn it off.</p>
+        {link ? <CopyLink url={link} done="Invite link copied." /> : <button className={mail ? 'line' : 'primary'} disabled={busy} onClick={() => run(async () => setLink(`${location.origin}/invite/${(await api('POST', path, { role })).token}`))}>Make invite link</button>}</div>
     </Dialog>
   );
 }
