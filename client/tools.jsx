@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { CaptureUpdateAction } from '@excalidraw/excalidraw';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CaptureUpdateAction, getCommonBounds } from '@excalidraw/excalidraw';
 import { Dialog, useAction } from './kit.jsx';
 import { toast } from './ui.js';
 import { COLORS, fits, groupOf, newId } from './parts.js';
@@ -20,15 +20,20 @@ window.moreTools = () => [
 
 /** Which table, schedule or frame is selected, and putting tables and schedules in order after they are changed on the board. */
 export function useParts(api, viewing) {
-  const [parts, setParts] = useState(null), [editing, setEditing] = useState(null), last = useRef(''), busy = useRef(null);
+  const [parts, setParts] = useState(null), [editing, setEditing] = useState(null), last = useRef(''), busy = useRef(null), locked = useRef(null);
   useEffect(() => { open = setEditing; return () => { open = () => {}; }; }, []);
   const watch = useCallback((app) => {
     if (!api || viewing) return;
     const all = api.getSceneElements(), chosen = all.filter((e) => app.selectedElementIds[e.id]);
+    if (chosen.some((e) => e.id !== locked.current)) locked.current = null;
+    const fixed = locked.current && all.find((e) => e.id === locked.current && e.locked), images = fixed ? [fixed] : chosen;
     let now = null;
     const frames = chosen.filter((e) => e.type === 'frame'), group = groupOf(chosen[0]);
     if (frames.length && frames.length === chosen.length) { const l = look(frames[0]); now = { kind: 'frame', ids: frames.map((f) => f.id), fill: l.fill, radius: l.radius ?? 8, max: Math.floor(Math.min(200, ...frames.map((f) => Math.min(f.width, f.height) / 2))) }; }
-    else if (chosen.length && chosen.every((e) => e.type === 'image' && e.fileId)) now = { kind: 'image', files: [...new Set(chosen.map((e) => e.fileId))] };
+    else if (images.length && images.every((e) => e.type === 'image' && e.fileId)) {
+      const z = app.zoom.value, [x1, y1, x2, y2] = getCommonBounds(images);
+      if (!app.selectedElementsAreBeingDragged && !app.isResizing && !app.isRotating && !app.croppingElementId) now = { kind: 'image', ids: images.map((e) => e.id), files: [...new Set(images.map((e) => e.fileId))], locked: Boolean(fixed), box: [(x1 + app.scrollX) * z, (y1 + app.scrollY) * z, (x2 + app.scrollX) * z, (y2 + app.scrollY) * z].map(Math.round) };
+    }
     else if (group && kindOf(chosen[0]) && chosen.every((e) => groupOf(e) === group)) {
       now = { kind: kindOf(chosen[0]), group };
       if (now.kind === 'table' && !app.selectedElementsAreBeingDragged && !app.isResizing && !app.isRotating && !app.editingTextElement) now.lines = { ...linesOf(all, group), zoom: app.zoom.value, sx: app.scrollX, sy: app.scrollY };
@@ -44,7 +49,22 @@ export function useParts(api, viewing) {
       setTimeout(() => (kind === 'table' ? tidyTable(api, g, sized) : tidyPlan(api, g)));
     }
   }, [api, viewing]);
-  return { parts, watch, editing, setEditing };
+  // Excalidraw ignores clicks on locked things. For an image, a click brings up its tools, so that it can be unlocked.
+  const showLocked = useCallback((id) => { locked.current = id; watch(api.getAppState()); }, [api, watch]);
+  const press = useCallback((tool, down) => {
+    if (!api || viewing) return;
+    showLocked(null);
+    if (tool.type !== 'selection' || down.hit?.element) return;
+    const { x, y } = down.origin, there = api.getSceneElements().findLast((e) => {
+      if (e.type !== 'image' || !e.locked || !e.fileId) return false;
+      const cx = e.x + e.width / 2, cy = e.y + e.height / 2, c = Math.cos(-e.angle), s = Math.sin(-e.angle), dx = x - cx, dy = y - cy; // the click, turned back with the image
+      return Math.abs(dx * c - dy * s) <= e.width / 2 && Math.abs(dx * s + dy * c) <= e.height / 2;
+    });
+    if (!there) return;
+    const { x: px, y: py } = down.lastCoords ?? {}, z = api.getAppState().zoom.value;
+    addEventListener('pointerup', () => setTimeout(() => { const to = down.lastCoords; if (Math.hypot(to.x - px, to.y - py) * z < 6 && !Object.keys(api.getAppState().selectedElementIds).length) showLocked(there.id); }), { once: true });
+  }, [api, viewing, showLocked]);
+  return { parts, watch, press, showLocked, editing, setEditing };
 }
 
 /**
@@ -84,14 +104,46 @@ function Colors({ value, pick, none, label, commit }) {
   );
 }
 
-export function ImagePanel({ api, files, name }) {
+/** Tools beside what is selected: over it, or under it when there is no room. */
+export function Popup({ box: [x1, y1, x2, y2], phone, children }) {
+  const el = useRef(null), [[w, h], setSize] = useState([0, 0]);
+  useLayoutEffect(() => { const { offsetWidth, offsetHeight } = el.current; if (offsetWidth !== w || offsetHeight !== h) setSize([offsetWidth, offsetHeight]); });
+  const high = 72, low = innerHeight - (phone ? 134 : 68) - h, over = y1 - 44 - h, under = y2 + 16; // 44 leaves room for the turning handle
+  const top = over >= high ? Math.min(over, low) : under <= low ? Math.max(under, high) : high + 8;
+  return <div ref={el} className="parts popup" role="toolbar" aria-label="Image tools" style={{ top, left: Math.min(innerWidth - w - 8, Math.max(8, (x1 + x2 - w) / 2)), visibility: w ? 'visible' : 'hidden' }}>{children}</div>;
+}
+
+const Tool = ({ name, icon, ...rest }) => <button aria-label={name} title={name} {...rest}><Icon d={icon} /><span>{name}</span></button>;
+// Excalidraw's own shortcuts, so that undo, frames and arrows are taken care of.
+const shortcut = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, ...more }));
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+
+export function ImagePanel({ api, ids, files, locked, name, showLocked }) {
   const { busy, run } = useAction();
   const save = () => run(async () => {
     const have = api.getFiles();
     if (files.some((f) => !have[f]?.dataURL)) return toast('Still loading. Try again in a moment.');
     for (const [i, f] of files.entries()) { await download(have[f].dataURL, files.length > 1 ? `${name} image ${i + 1}` : `${name} image`); if (i < files.length - 1) await new Promise((r) => setTimeout(r, 300)); } // browsers drop downloads started all at once
   });
-  return <button disabled={busy} onClick={save}>{files.length > 1 ? `Download ${files.length} images` : 'Download image'}</button>;
+  const lock = (on) => {
+    api.updateScene({
+      elements: api.getSceneElementsIncludingDeleted().map((e) => (ids.includes(e.id) ? { ...e, locked: on, version: e.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31), updated: Date.now() } : e)),
+      appState: { selectedElementIds: on ? {} : Object.fromEntries(ids.map((id) => [id, true])), selectedGroupIds: {} }, captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    showLocked(on && ids.length === 1 ? ids[0] : null);
+    if (on) toast(ids.length > 1 ? 'Locked. Click one to unlock it.' : 'Locked. Click the image to unlock it.');
+  };
+  return (
+    <>
+      <Tool name={files.length > 1 ? `Download ${files.length}` : 'Download'} icon="M10 3v9M6.5 9 10 12.5 13.5 9M4 16.5h12" disabled={busy} onClick={save} />
+      {locked ? <Tool name="Unlock" icon="M5 9h10v7.5H5zM7 9V6.5a3 3 0 0 1 5.8-1" onClick={() => lock(false)} /> : <>
+        {ids.length === 1 && <Tool name="Crop" icon="M6 2.5V14h11.5M2.5 6H14v11.5" onClick={() => shortcut('Enter', 'Enter')} />}
+        <Tool name="Lock" icon="M5 9h10v7.5H5zM7 9V6.5a3 3 0 0 1 6 0V9" onClick={() => lock(true)} />
+        <Tool name="Duplicate" icon="M7 7h9.5v9.5H7zM13 7V3.5H3.5V13H7" onClick={() => shortcut('d', 'KeyD', MOD)} />
+        <Tool name="Delete" icon="M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5" onClick={() => shortcut('Delete', 'Delete')} />
+      </>}
+    </>
+  );
 }
 
 export function FramePanel({ api, ids, fill, radius, max }) {

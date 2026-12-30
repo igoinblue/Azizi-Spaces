@@ -120,3 +120,6 @@ dialog.ask.wide:has(.editor) { width: min(900px, calc(100vw - 24px)); max-width:
 .ruler span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 6px; background: var(--sel); color: #fff; font-size: 13px; font-variant-numeric: tabular-nums; }
 @media (pointer: coarse) { .ruler.cols { width: 18px; margin-left: -9px; } .ruler.cols::before { inset: 0 8px; } .ruler.rows { height: 18px; margin-top: -9px; } .ruler.rows::before { inset: 8px 0; } .ruler.cols.edge { width: 30px; margin-left: -5px; } .ruler.cols.edge::before { inset: calc(50% - 16px) 12px; } .ruler.rows.edge { height: 30px; margin-top: -5px; } .ruler.rows.edge::before { inset: 12px calc(50% - 16px); } }
 .editor .bar input[type=number] { width: 78px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+/* Pops up over a selected image */
+.parts.popup { bottom: auto; transform: none; gap: 2px; padding: 4px; } .popup button { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-weight: 500; color: inherit; } .popup svg { width: 18px; height: 18px; flex: none; }
+@media (max-width: 729px) { .popup span { display: none; } .popup button { padding: 11px; } }

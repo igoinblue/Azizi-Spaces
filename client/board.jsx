@@ -6,7 +6,7 @@ import { Sync } from './sync.js';
 import { brand } from './brand.js';
 import { Brand } from './kit.jsx';
 import { Share } from './share.jsx';
-import { FramePanel, ImagePanel, PlanEditor, TableEditor, TableHandles, useParts } from './tools.jsx';
+import { FramePanel, ImagePanel, PlanEditor, Popup, TableEditor, TableHandles, useParts } from './tools.jsx';
 import { ask, prefs } from './ui.js';
 
 const NOTES = [['Yellow', '#ffe27a'], ['Orange', '#ffc08a'], ['Pink', '#ffb3c7'], ['Purple', '#d5c2ff'], ['Blue', '#afd7ff'], ['Green', '#c9ec9a']];
@@ -85,7 +85,7 @@ function Board({ id, home }) {
     }), { once: true });
   };
 
-  const { parts, watch, editing, setEditing } = useParts(api, viewing);
+  const { parts, watch, press, showLocked, editing, setEditing } = useParts(api, viewing);
 
   const rename = async () => {
     const n = await ask({ title: 'Your name', text: 'Shown beside your cursor on every board.', input: sync.name, ok: 'Save' });
@@ -106,7 +106,7 @@ function Board({ id, home }) {
         handleKeyboardGlobally autoFocus aiEnabled={false} name={`${state.title || 'Board'} - ${brand.name}`}
         UIOptions={{ canvasActions: { loadScene: true, saveToActiveFile: false } }}
         onChange={(_, app) => { sync.changed(); watch(app); if (note && app.activeTool.type !== 'custom') setNote(null); }}
-        onPointerUpdate={(p) => sync.pointer(p)} onPointerDown={place}
+        onPointerUpdate={(p) => sync.pointer(p)} onPointerDown={(tool, down) => { press(tool, down); place(tool, down); }}
         renderTopRightUI={() => (phone ? null :
           <div className="top">
             <a className="logo" href="/" aria-label={brand.name} title={brand.name}><img src="/logo.svg" alt="" /></a>
@@ -134,10 +134,10 @@ function Board({ id, home }) {
       {phone && api && !viewing && <NotePicker picked={note} pick={pick} phone />}
       {phone && state.status === 'offline' && <div className="notes phone warn" role="status">{words}</div>}
       {parts?.lines && !viewing && !editing && <TableHandles key={parts.group} api={api} group={parts.group} lines={parts.lines} />}
-      {parts && !viewing && !editing && (
+      {parts?.kind === 'image' && !viewing && <Popup box={parts.box} phone={phone}><ImagePanel api={api} {...parts} showLocked={showLocked} name={state.title || 'Board'} /></Popup>}
+      {parts && parts.kind !== 'image' && !viewing && !editing && (
         <div className={`parts${phone ? ' phone' : ''}`}>
           {parts.kind === 'frame' ? <FramePanel key={parts.ids.join()} api={api} {...parts} />
-            : parts.kind === 'image' ? <ImagePanel api={api} files={parts.files} name={state.title || 'Board'} />
             : <button onClick={() => setEditing({ kind: parts.kind, group: parts.group })}>{parts.kind === 'table' ? 'Edit table' : 'Edit schedule'}</button>}
         </div>)}
       {editing?.kind === 'table' && !viewing && <TableEditor api={api} group={editing.group} onClose={() => setEditing(null)} />}

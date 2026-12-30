@@ -101,7 +101,7 @@ This was tested against a stand-in for Resend and Cloudflare's local simulator. 
 
 ## Lots of images
 
-Pictures are shrunk before upload: at most 1440 px on the long side, saved as WebP when that is smaller. In the test, a 1.8 MB PNG became 145 KB. SVGs and GIFs are not re-encoded. After shrinking, an image can be up to 10 MB (`MAX_FILE` in `src/rules.js`). Select an image to download it; that is the shrunken copy, as the original is not kept.
+Pictures are shrunk before upload: at most 1440 px on the long side, saved as WebP when that is smaller. In the test, a 1.8 MB PNG became 145 KB. SVGs and GIFs are not re-encoded. After shrinking, an image can be up to 10 MB (`MAX_FILE` in `src/rules.js`). Tools pop up over a selected image: download, crop, lock, duplicate and delete. The download is the shrunken copy, as the original is not kept. Click a locked image to unlock it.
 
 At first, images are kept with their board, inside the 5 GB that is free. That is about 25,000 pictures at 200 KB each. For more, switch to Cloudflare R2, which is about ten times cheaper per GB. It asks for a payment method, even for its free 10 GB.
 

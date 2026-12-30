@@ -68,9 +68,19 @@ console.log(`     picture: ${Math.round((png.length * 0.75) / 1024)} KB as chose
 
 // Downloading it, by the person who did not add it
 const pic = (await all(b)).find((e) => e.type === 'image'); await b.evaluate((id) => window.board.api.updateScene({ appState: { selectedElementIds: { [id]: true }, selectedGroupIds: {} } }), pic.id);
-const [saved] = await Promise.all([b.waitForEvent('download'), b.click('text="Download image"')]), bytes = readFileSync(await saved.path());
+const [saved] = await Promise.all([b.waitForEvent('download'), b.click('.popup [aria-label="Download"]')]), bytes = readFileSync(await saved.path());
 assert.match(saved.suggestedFilename(), /image\.png$/); assert.equal(bytes.toString('latin1', 1, 4), 'PNG'); assert.equal(bytes.readUInt32BE(16), 1440); assert.equal(bytes.readUInt32BE(20), 960); console.log('ok   an image can be downloaded'); if (process.env.SHOTS) await b.screenshot({ path: `${process.env.SHOTS}/11-download.png` });
-await b.evaluate(() => window.board.api.updateScene({ appState: { selectedElementIds: {} } }));
+// The rest of the tools that pop up over an image
+const imgs = async (p) => (await all(p)).filter((e) => e.type === 'image'), onScreen = (p) => p.evaluate((id) => { const e = window.board.api.getSceneElements().find((x) => x.id === id), s = window.board.api.getAppState(), z = s.zoom.value; return { x: (e.x + s.scrollX) * z, y: (e.y + s.scrollY) * z, w: e.width * z, h: e.height * z }; }, pic.id);
+const tool = (name) => b.click(`.popup [aria-label="${name}"]`), spot = await onScreen(b), bar = await b.locator('.popup').boundingBox();
+assert.ok(bar.y + bar.height < spot.y && Math.abs(bar.x + bar.width / 2 - spot.x - spot.w / 2) < 3, 'sits above the middle of the image');
+await tool('Lock'); await until('lock reaches the other person', async () => (await imgs(a))[0].locked && same()); await b.waitForSelector('.popup [aria-label="Unlock"]'); if (process.env.SHOTS) await b.screenshot({ path: `${process.env.SHOTS}/12-locked.png` });
+await b.keyboard.press('Escape'); await b.mouse.click(1150, 600); await b.waitForSelector('.popup', { state: 'detached' });
+await drag(b, spot.x + 330, spot.y + 250, spot.x + 380, spot.y + 280); assert.equal((await imgs(b))[0].x, pic.x); assert.equal(await b.locator('.popup').count(), 0); console.log('ok   a locked image stays put');
+await b.keyboard.press('Escape'); await b.mouse.click(spot.x + 330, spot.y + 250); await tool('Unlock'); await until('clicking it offers to unlock it', async () => !(await imgs(a))[0].locked && same());
+await tool('Duplicate'); await until('duplicate', async () => (await imgs(a)).length === 2); await tool('Delete'); await until('delete', async () => (await imgs(a)).length === 1 && same());
+await b.evaluate((id) => window.board.api.updateScene({ appState: { selectedElementIds: { [id]: true } } }), (await imgs(b))[0].id); await tool('Crop'); await b.waitForFunction(() => window.board.api.getAppState().croppingElementId); await b.waitForSelector('.popup', { state: 'detached' }); await b.keyboard.press('Escape'); console.log('ok   crop');
+await b.evaluate(() => window.board.api.updateScene({ appState: { selectedElementIds: {}, croppingElementId: null } }));
 
 // Offline
 const setOff = (p) => p.evaluate(() => { const s = window.board.sync; s.realOpen = s.open; s.open = () => {}; s.lost(); });
