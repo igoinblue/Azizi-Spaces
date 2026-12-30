@@ -21,10 +21,10 @@ export function toast(text) {
 }
 
 /** A small dialog. Resolves to null if dismissed, 'danger', or the input's text. */
-export function ask({ title, text, input, ok = 'OK', danger, secret }) {
+export function ask({ title, text, input, ok = 'OK', danger, secret, max = 80 }) {
   return new Promise((done) => {
     let result = null;
-    const field = input === undefined ? null : el('input', { type: secret ? 'password' : 'text', maxlength: 80, 'aria-label': title });
+    const field = input === undefined ? null : el('input', { type: secret ? 'password' : 'text', maxlength: max, 'aria-label': title });
     if (field) field.value = input;
     const box = el('dialog', { class: 'ask' }, el('form', { onsubmit: (e) => { e.preventDefault(); result = field ? field.value.trim() : 'ok'; box.close(); } },
       el('h2', {}, title), text ? el('p', {}, text) : null, field,

@@ -71,10 +71,13 @@ ok('managers invite and remove members only, never see admin invites, and never 
 
 // Adding teams
 for (const p of [ben, eve]) { await p.no(403, 'POST', 'teams', { name: 'Mine' }); assert.equal((await p.must('GET', 'me')).me.addTeams, false); }
-await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'manager' }); await ben.no(403, 'POST', 'teams', { name: 'Mine' });
-await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'admin' }); assert.equal((await ben.must('GET', 'me')).me.addTeams, true); const extra = (await ben.must('POST', 'teams', { name: 'Second' })).id; await ben.must('DELETE', `teams/${extra}`);
+await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'manager' }); assert.equal((await ben.must('GET', 'me')).me.addTeams, true); const extra = (await ben.must('POST', 'teams', { name: 'Second' })).id, { id: secret } = await ben.must('POST', `teams/${extra}/boards`, { title: 'Secret plan', access: 'none' });
+assert.equal((await ben.must('GET', `teams/${extra}`)).role, 'admin'); await ben.no(403, 'DELETE', `teams/${extra}`); await ben.no(400, 'DELETE', `teams/${extra}/members/${benId}`); await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'admin' }); await ben.no(403, 'DELETE', `teams/${team}`); await ben.no(403, 'GET', 'teams'); await nobody.no(401, 'GET', 'teams');
+const every = (await ana.must('GET', 'teams')).teams; assert.deepEqual(every.find((t) => t.id === extra), { id: extra, name: 'Second', people: 1, boards: 1, admin: 'Ben' }); assert.equal(JSON.stringify(every).includes('Secret'), false);
+await ana.no(404, 'GET', `teams/${extra}`); assert.deepEqual((await ana.open(secret)).closed, [4403, 'denied']); await ana.must('PATCH', `teams/${extra}`, { name: 'Renamed' }); assert.equal((await ben.must('GET', `teams/${extra}`)).name, 'Renamed'); await cy.no(404, 'PATCH', `teams/${extra}`, { name: 'x' });
+await ana.must('DELETE', `teams/${extra}`); await ben.no(404, 'GET', `teams/${extra}`); assert.deepEqual((await ben.open(secret)).closed, [4404, 'no such board']); await ana.no(404, 'DELETE', `teams/${extra}`);
 await ana.must('PATCH', `teams/${team}/members/${benId}`, { role: 'member' }); await ben.no(403, 'POST', 'teams', { name: 'Mine' });
-ok('only the site owner and team admins can add teams');
+ok('managers and admins add teams, and only the site owner deletes them, without seeing their boards');
 
 // A team board
 const { id: board } = await ana.must('POST', `teams/${team}/boards`, { title: 'Plan' });

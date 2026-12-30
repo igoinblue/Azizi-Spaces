@@ -141,14 +141,15 @@ export class Directory extends DurableObject {
       case 'POST reset-links': return this.makeReset(me, body);
       case 'POST invites': return this.acceptInvite(a, me);
       case 'POST teams':
-        if (!a) { if (!this.mayAddTeams(me)) stop(403, 'Only team admins can add teams.'); return this.createTeam(me, body); }
+        if (!a) { if (!this.mayAddTeams(me)) stop(403, 'Only team admins and managers can add teams.'); return this.createTeam(me, body); }
         if (b === 'invites') return body.emails === undefined ? this.makeInvite(a, me, body) : this.mailInvites(a, me, body, ctx.url);
         if (b === 'boards') return this.createBoard(a, me, body);
         break;
-      case 'GET teams': return this.showTeam(a, me);
+      case 'GET teams': return a ? this.showTeam(a, me) : this.allTeams(me);
       case 'PATCH teams':
         if (b === 'members' && c) return this.setMember(a, c, me, body);
-        this.admin(a, me); this.run('UPDATE teams SET name = ? WHERE id = ?', text(body.name, 'a team name', 60), a); return;
+        if (!me.owner) this.admin(a, me);
+        this.run('UPDATE teams SET name = ? WHERE id = ?', text(body.name, 'a team name', 60), a); return;
       case 'DELETE teams':
         if (b === 'members' && c) return this.removeMember(a, c, me);
         if (b === 'invites' && c) return this.cancelInvite(a, c, me);
@@ -355,8 +356,8 @@ export class Directory extends DurableObject {
     if (mine !== 'admin' && !(mine === 'manager' && role === 'member')) stop(403, mine === 'manager' ? 'Managers can only do that for members. Ask a team admin.' : 'Only team admins and managers can do that.');
     return mine;
   }
-  /** The person who runs the site, and anyone who is an admin of some team. */
-  mayAddTeams(me) { return !!me.owner || !!this.one("SELECT 1 FROM members WHERE user = ? AND role = 'admin' LIMIT 1", me.id); }
+  /** The person who runs the site, and anyone who is an admin or manager of some team. */
+  mayAddTeams(me) { return !!me.owner || !!this.one("SELECT 1 FROM members WHERE user = ? AND role IN ('admin', 'manager') LIMIT 1", me.id); }
   createTeam(me, body) {
     if (this.all('SELECT 1 FROM members WHERE user = ?', me.id).length >= LIMITS.teamsPerPerson) stop(400, 'You are in too many teams to add another.');
     const id = randomId(), name = text(body.name, 'a team name', 60), now = Date.now();
@@ -442,7 +443,7 @@ export class Directory extends DurableObject {
     const leaving = user === me.id;
     const target = this.one('SELECT role FROM members WHERE team = ? AND user = ?', team, user), mine = leaving ? this.member(team, me) : this.mayManage(team, me, target?.role ?? 'member');
     if (!target) stop(404, 'They are not in this team.');
-    if (this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first, or delete the team.');
+    if (this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first. Only the person who runs this site can delete a team.');
     // Their boards stay with the team: an admin takes them over.
     const heir = leaving || mine !== 'admin' ? this.one("SELECT user FROM members WHERE team = ? AND role = 'admin' AND user != ? ORDER BY joined LIMIT 1", team, user).user : me.id;
     const affected = [...new Set([...this.visitedBy(user, team), ...this.all('SELECT id FROM boards WHERE team = ? AND owner = ?', team, user).map((r) => r.id)])];
@@ -454,8 +455,15 @@ export class Directory extends DurableObject {
     });
     await this.recheck(affected);
   }
+  /** For the person who runs the site: names and sizes only, nothing about the boards. */
+  allTeams(me) {
+    if (!me.owner) stop(403, 'Only the person who runs this site can do that.');
+    return { teams: this.all(`SELECT t.id, t.name, (SELECT COUNT(*) FROM members WHERE team = t.id) AS people, (SELECT COUNT(*) FROM boards WHERE team = t.id) AS boards,
+      (SELECT u.name FROM members m JOIN users u ON u.id = m.user WHERE m.team = t.id AND m.role = 'admin' ORDER BY m.joined LIMIT 1) AS admin FROM teams t ORDER BY t.name COLLATE NOCASE`) };
+  }
   async deleteTeam(team, me) {
-    this.admin(team, me);
+    if (!me.owner) stop(403, 'Only the person who runs this site can delete a team.');
+    if (!this.one('SELECT 1 FROM teams WHERE id = ?', team)) stop(404, 'That team no longer exists.');
     for (const { id } of this.all('SELECT id FROM boards WHERE team = ?', team)) await this.erase(id);
     this.tx(() => { for (const t of ['members', 'invites']) this.run(`DELETE FROM ${t} WHERE team = ?`, team); this.run('DELETE FROM teams WHERE id = ?', team); });
   }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, stretch } from './api.js';
 import { brand } from './brand.js';
 import { CopyLink, Brand, useAction } from './kit.jsx';
+import { newName, sureToDelete } from './teams.jsx';
 import { toast } from './ui.js';
 
 const Page = ({ title, children }) => <main className="door"><Brand /><h1>{title}</h1>{children}</main>;
@@ -131,6 +132,20 @@ export function Reset({ token }) {
   );
 }
 
+/** Shown only to the person who runs the site, who may not be in every team. */
+function AllTeams() {
+  const [teams, setTeams] = useState(null), { busy, error, run } = useAction(), many = (n, one) => `${n} ${n === 1 ? one : one === 'person' ? 'people' : `${one}s`}`;
+  const load = () => api('GET', 'teams').then((r) => setTeams(r.teams));
+  useEffect(() => { run(load); }, []);
+  const rename = async (t) => { const name = await newName(t); if (name) run(async () => { await api('PATCH', `teams/${t.id}`, { name }); toast('Team renamed.'); await load(); }); };
+  const erase = async (t) => { if (await sureToDelete(t)) run(async () => { await api('DELETE', `teams/${t.id}`); toast(`${t.name} was deleted.`); await load(); }); };
+  return (
+    <section id="teams"><h2>All teams</h2><p>You run this site, so you can rename or delete any team. You still see only the boards that are shared with you.</p><Err>{error}</Err>
+      {teams && <ul className="rows">{teams.map((t) => <li key={t.id}><span className="wrap"><strong>{t.name}</strong><small className="sub">{t.admin ? `${t.admin}, ` : ''}{many(t.people, 'person')}, {many(t.boards, 'board')}</small></span><span className="nowrap"><button className="quiet" disabled={busy} aria-label={`Rename ${t.name}`} onClick={() => rename(t)}>Rename</button><button className="danger" disabled={busy} aria-label={`Delete ${t.name}`} onClick={() => erase(t)}>Delete</button></span></li>)}</ul>}
+    </section>
+  );
+}
+
 export function Account({ home }) {
   const { me } = home, name = useAction(), pass = useAction(), reset = useAction(), mail = useAction(), [asked, setAsked] = useState(false), [link, setLink] = useState(null);
   const saveName = (e) => { e.preventDefault(); const v = val(e, 'name'); name.run(async () => { await api('PATCH', 'me', { name: v }); toast('Name saved.'); }); };
@@ -144,6 +159,7 @@ export function Account({ home }) {
       {home.google && <section><h2>Google</h2>{me.google ? <p>You can sign in with Google.</p> : <a className="google" href="/api/google/start">Connect Google</a>}</section>}
       <section><h2>{me.pass ? 'Change password' : 'Add a password'}</h2><form onSubmit={savePass}><input type="hidden" autoComplete="username" value={me.email} readOnly />
         {me.pass && <Field label="Current password" id="current" type="password" autoComplete="current-password" />}<Field label="New password" id="next" type="password" autoComplete="new-password" hint="At least 10 characters." /><Err>{pass.error}</Err><button className="primary" disabled={pass.busy}>Save password</button></form></section>
+      {me.owner && <AllTeams />}
       {me.owner && <section><h2>Help someone who forgot their password</h2><p>You run this site, so you can make a link that lets one person choose a new password. It works once, for 24 hours. Send it only to them.</p>
         <form onSubmit={makeReset}><Field label="Their email" id="who" type="email" autoComplete="off" /><Err>{reset.error}</Err><button className="primary" disabled={reset.busy}>Make a reset link</button></form>
         {link && <><p>Reset link for {link.name}:</p><CopyLink url={link.url} /></>}</section>}

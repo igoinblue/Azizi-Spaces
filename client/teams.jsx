@@ -24,6 +24,7 @@ export function Teams({ home, teamId, view }) {
   const act = (f, done) => { setMenu(null); return run(async () => { await f(); if (done) toast(done); await load(); }); };
   const create = (kind) => run(async () => { const { id } = await api('POST', `teams/${teamId}/boards`, { access: kind }); location.href = `/b/${id}`; });
   const newTeam = async () => { const name = await ask({ title: 'Name the new team', input: '', ok: 'Create team' }); if (name) run(async () => { location.href = `/t/${(await api('POST', 'teams', { name })).id}`; }); };
+  const renameTeam = async () => { const name = await newName(team); if (name) act(() => api('PATCH', `teams/${teamId}`, { name }), 'Team renamed.'); };
   const rename = async (b) => { setMenu(null); const title = await ask({ title: 'Rename board', input: b.title, ok: 'Rename' }); if (title) act(() => api('PATCH', `boards/${b.id}`, { title })); };
   const erase = async (b) => { setMenu(null); if (await ask({ title: `Delete “${b.title}” forever?`, text: 'Its contents and images are erased. This cannot be undone.', ok: 'Delete forever' })) act(() => api('DELETE', `boards/${b.id}`), 'Board deleted.'); };
   const move = async (b, to) => act(() => api('PATCH', `boards/${b.id}`, { team: to.id }), `Moved to ${to.name}.`);
@@ -47,6 +48,7 @@ export function Teams({ home, teamId, view }) {
         <Brand />
         <label className="switch"><span>Team</span><select id="team" value={teamId} onChange={(e) => { if (e.target.value === '+') newTeam(); else location.href = `/t/${e.target.value}`; }}>
           {home.teams.map((t) => <option key={t.id} value={t.id}>{t.id === teamId && team ? team.name : t.name}</option>)}{home.me.addTeams && <option value="+">New team…</option>}</select></label>
+        {team && (team.role === 'admin' || home.me.owner) && <button className="rename" onClick={renameTeam}>Rename team</button>}
         <div className="links">{VIEWS.map(([v, l]) => <a key={v} href={`/t/${teamId}${v === 'all' ? '' : `/${v}`}`} aria-current={view === v ? 'page' : undefined}>{l}</a>)}<a href={`/t/${teamId}/members`} aria-current={view === 'members' ? 'page' : undefined}>Members</a></div>
         <a className="me" href="/account"><Avatar name={home.me.name} /><span>{home.me.name}</span></a>
       </nav>
@@ -74,14 +76,21 @@ function OldBoards({ teamId, teamName, load }) {
   return <div className="banner"><p>You opened {old.length === 1 ? '1 board' : `${old.length} boards`} here before accounts existed. Anyone with {old.length === 1 ? 'its link' : 'their links'} can still edit until you change that under Share.</p><button className="line" disabled={busy} onClick={add}>Add to {teamName}</button></div>;
 }
 
+export const newName = (team) => ask({ title: 'Rename team', input: team.name, ok: 'Rename', max: 60 });
+export async function sureToDelete(team) {
+  const name = await ask({ title: `Delete ${team.name}?`, text: `This erases all of its boards for everyone, for good, including private ones. Type ${team.name} to confirm.`, input: '', ok: 'Delete team' });
+  if (name !== null && name !== team.name) toast('The name did not match, so nothing was deleted.');
+  return name === team.name;
+}
+
 function Members({ team, me, mail, load }) {
   const admin = team.role === 'admin', manages = (role) => admin || (team.role === 'manager' && role === 'member'), [inviting, setInviting] = useState(false), { run, error } = useAction();
   useEffect(() => { if (error) toast(error); }, [error]);
   const act = (f, done) => run(async () => { await f(); if (done) toast(done); await load(); });
   const remove = async (m) => { if (await ask({ title: `Remove ${m.name}?`, text: `They lose access to this team’s boards right away. Boards they own, including private ones, ${admin ? 'become yours' : 'go to a team admin'}.`, ok: 'Remove' })) act(() => api('DELETE', `teams/${team.id}/members/${m.id}`), `${m.name} was removed.`); };
   const leave = async () => { if (await ask({ title: `Leave ${team.name}?`, text: 'You lose access to its boards. Boards you own here, including private ones, go to a team admin.', ok: 'Leave team' })) run(async () => { await api('DELETE', `teams/${team.id}/members/${me.id}`); prefs.set('team', null); location.href = '/'; }); };
-  const rename = async () => { const name = await ask({ title: 'Rename team', input: team.name, ok: 'Rename' }); if (name) act(() => api('PATCH', `teams/${team.id}`, { name })); };
-  const erase = async () => { const name = await ask({ title: `Delete ${team.name}?`, text: `This erases all of its boards for everyone, for good, including private ones. Type ${team.name} to confirm.`, input: '', ok: 'Delete team' }); if (name === null) return; if (name !== team.name) return toast('The name did not match, so nothing was deleted.'); run(async () => { await api('DELETE', `teams/${team.id}`); prefs.set('team', null); location.href = '/'; }); };
+  const rename = async () => { const name = await newName(team); if (name) act(() => api('PATCH', `teams/${team.id}`, { name })); };
+  const erase = async () => { if (await sureToDelete(team)) run(async () => { await api('DELETE', `teams/${team.id}`); prefs.set('team', null); location.href = '/'; }); };
   return (
     <>
       <header><h1>Members</h1>{manages('member') && <div className="actions"><button className="primary" onClick={() => setInviting(true)}>Invite people</button></div>}</header>
@@ -90,9 +99,9 @@ function Members({ team, me, mail, load }) {
           <td>{admin ? <select aria-label={`Role for ${m.name}`} value={m.role} onChange={(e) => act(() => api('PATCH', `teams/${team.id}/members/${m.id}`, { role: e.target.value }), 'Role changed.')}>{ROLES.map(([r, l]) => <option key={r} value={r}>{l}</option>)}</select> : roleName(m.role)}</td>
           <td className="end">{m.id === me.id ? <button className="quiet" onClick={leave}>Leave</button> : manages(m.role) && <button className="quiet" onClick={() => remove(m)}>Remove</button>}</td></tr>)}
       </tbody></table>
-      <p className="empty">Managers can invite and remove members. Admins can also change roles and the team. Neither can open someone else’s private board.</p>
+      <p className="empty">Managers can invite and remove members. Admins can also change roles and rename the team. Neither can open someone else’s private board. Only the person who runs this site can delete a team.</p>
       {team.invites.length > 0 && <section><h2>Open invites</h2><ul className="invites">{team.invites.map((i) => <li key={i.token}><span className="wrap">{i.email ? <><strong>{i.email}</strong> joins</> : 'Link. Joins'} as {i.role === 'admin' ? 'an admin' : `a ${i.role}`}. Works until {new Date(i.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.</span><span>{!i.email && <button className="quiet" onClick={() => navigator.clipboard.writeText(`${location.origin}/invite/${i.token}`).then(() => toast('Link copied.'))}>Copy</button>}<button className="quiet" onClick={() => act(() => api('DELETE', `teams/${team.id}/invites/${i.token}`), i.email ? 'Invite cancelled.' : 'Link turned off.')}>{i.email ? 'Cancel' : 'Turn off'}</button></span></li>)}</ul></section>}
-      {admin && <section className="foot"><button className="line" onClick={rename}>Rename team</button><button className="danger" onClick={erase}>Delete team</button></section>}
+      {(admin || me.owner) && <section className="foot"><button className="line" onClick={rename}>Rename team</button>{me.owner && <button className="danger" onClick={erase}>Delete team</button>}</section>}
       {inviting && <InviteDialog team={team} mail={mail} onClose={() => { setInviting(false); load(); }} />}
     </>
   );
