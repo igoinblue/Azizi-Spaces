@@ -59,6 +59,9 @@ export class Directory extends DurableObject {
     if (!has('users', 'verified')) { this.run('ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0'); this.run('UPDATE users SET verified = 1 WHERE pass IS NULL'); } // no password: made by Google sign-in
     if (!has('resets', 'mailed')) this.run('ALTER TABLE resets ADD COLUMN mailed INTEGER NOT NULL DEFAULT 0');
     if (!has('invites', 'email')) this.run('ALTER TABLE invites ADD COLUMN email TEXT');
+    // The person who runs the site is an admin of every team, including those made before that was a rule. Writes nothing once true.
+    this.run("INSERT INTO members (team, user, role, joined) SELECT t.id, u.id, 'admin', ? FROM teams t JOIN users u ON u.owner = 1 WHERE NOT EXISTS (SELECT 1 FROM members m WHERE m.team = t.id AND m.user = u.id)", Date.now());
+    this.run("UPDATE members SET role = 'admin' WHERE role != 'admin' AND user IN (SELECT id FROM users WHERE owner = 1)");
   }
 
   all(q, ...a) { return this.sql.exec(q, ...a).toArray(); }
@@ -359,10 +362,11 @@ export class Directory extends DurableObject {
   /** The person who runs the site, and anyone who is an admin or manager of some team. */
   mayAddTeams(me) { return !!me.owner || !!this.one("SELECT 1 FROM members WHERE user = ? AND role IN ('admin', 'manager') LIMIT 1", me.id); }
   createTeam(me, body) {
-    if (this.all('SELECT 1 FROM members WHERE user = ?', me.id).length >= LIMITS.teamsPerPerson) stop(400, 'You are in too many teams to add another.');
+    const runs = this.one('SELECT id FROM users WHERE owner = 1').id;
+    if (me.id !== runs && this.all('SELECT 1 FROM members WHERE user = ?', me.id).length >= LIMITS.teamsPerPerson) stop(400, 'You are in too many teams to add another.');
     const id = randomId(), name = text(body.name, 'a team name', 60), now = Date.now();
     this.run('INSERT INTO teams (id, name, created) VALUES (?, ?, ?)', id, name, now);
-    this.run("INSERT INTO members (team, user, role, joined) VALUES (?, ?, 'admin', ?)", id, me.id, now);
+    for (const user of new Set([me.id, runs])) this.run("INSERT INTO members (team, user, role, joined) VALUES (?, ?, 'admin', ?)", id, user, now);
     return { id };
   }
   showTeam(id, me) {
@@ -374,7 +378,7 @@ export class Directory extends DurableObject {
       .map((b) => ({ id: b.id, title: b.title, owner: b.ownerName, mine: !!b.mine, role: b.mine ? 'manage' : this.role(me.id, b), team: b.team_access, link: b.link_access, created: b.created, updated: b.updated, trashed: b.trashed, opened: b.opened, star: !!b.star }));
     return {
       ...this.one('SELECT id, name FROM teams WHERE id = ?', id), role, boards,
-      members: this.all('SELECT u.id, u.name, u.email, m.role, m.joined FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE', id),
+      members: this.all('SELECT u.id, u.name, u.email, u.owner AS runs, m.role, m.joined FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE', id),
       // A link is as good as the role it gives, so managers do not see the ones for managers and admins.
       invites: role === 'member' ? [] : this.all('SELECT token, role, email, expires FROM invites WHERE team = ? AND expires > ? ORDER BY expires', id, Date.now()).filter((i) => role === 'admin' || i.role === 'member'),
     };
@@ -429,6 +433,7 @@ export class Directory extends DurableObject {
     await this.recheck(this.visitedBy(me.id, i.team));
     return { team: i.team };
   }
+  notOwner(user) { if (this.one('SELECT 1 FROM users WHERE id = ? AND owner = 1', user)) stop(400, 'The person who runs this site stays an admin of every team.'); }
   lastAdmin(team, user) {
     const admins = this.all("SELECT user FROM members WHERE team = ? AND role = 'admin'", team);
     return admins.length === 1 && admins[0].user === user;
@@ -436,6 +441,7 @@ export class Directory extends DurableObject {
   setMember(team, user, me, body) {
     this.admin(team, me);
     const role = oneOf(body.role, ROLES);
+    if (role !== 'admin') this.notOwner(user);
     if (role !== 'admin' && this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first.');
     this.run('UPDATE members SET role = ? WHERE team = ? AND user = ?', role, team, user);
   }
@@ -443,6 +449,7 @@ export class Directory extends DurableObject {
     const leaving = user === me.id;
     const target = this.one('SELECT role FROM members WHERE team = ? AND user = ?', team, user), mine = leaving ? this.member(team, me) : this.mayManage(team, me, target?.role ?? 'member');
     if (!target) stop(404, 'They are not in this team.');
+    this.notOwner(user);
     if (this.lastAdmin(team, user)) stop(400, 'A team needs at least one admin. Make someone else an admin first. Only the person who runs this site can delete a team.');
     // Their boards stay with the team: an admin takes them over.
     const heir = leaving || mine !== 'admin' ? this.one("SELECT user FROM members WHERE team = ? AND role = 'admin' AND user != ? ORDER BY joined LIMIT 1", team, user).user : me.id;
@@ -459,7 +466,7 @@ export class Directory extends DurableObject {
   allTeams(me) {
     if (!me.owner) stop(403, 'Only the person who runs this site can do that.');
     return { teams: this.all(`SELECT t.id, t.name, (SELECT COUNT(*) FROM members WHERE team = t.id) AS people, (SELECT COUNT(*) FROM boards WHERE team = t.id) AS boards,
-      (SELECT u.name FROM members m JOIN users u ON u.id = m.user WHERE m.team = t.id AND m.role = 'admin' ORDER BY m.joined LIMIT 1) AS admin FROM teams t ORDER BY t.name COLLATE NOCASE`) };
+      (SELECT u.name FROM members m JOIN users u ON u.id = m.user WHERE m.team = t.id AND m.role = 'admin' ORDER BY u.owner, m.joined LIMIT 1) AS admin FROM teams t ORDER BY t.name COLLATE NOCASE`) };
   }
   async deleteTeam(team, me) {
     if (!me.owner) stop(403, 'Only the person who runs this site can delete a team.');

@@ -35,7 +35,7 @@ The name and colors are in `client/brand.js`. The logo and tab icon are `client/
 | Board owner | Choose who can open the board, move it to another team, delete it |
 | Guest with a link | View or edit one board without an account, if its owner allows that |
 
-Whoever adds a team is its admin. Members cannot add teams, and only the person who runs the site can delete one. That person sees every team's name and size, but not its boards. If you set `SIGNUP` to `open`, each person who signs up without an invite gets a team of their own and is its admin.
+Whoever adds a team is its admin. Members cannot add teams, and only the person who runs the site can delete one. That person is also an admin of every team and cannot be removed or given another role, but other people's private boards stay hidden from them. If you set `SIGNUP` to `open`, each person who signs up without an invite gets a team of their own and is its admin.
 
 A new board can be edited by its team. A private board is hidden from everyone else, team admins and managers included. When someone leaves or is removed, an admin takes over their boards, private ones too. Deleted boards stay in the trash for 30 days.
 

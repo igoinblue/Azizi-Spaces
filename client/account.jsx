@@ -140,7 +140,7 @@ function AllTeams() {
   const rename = async (t) => { const name = await newName(t); if (name) run(async () => { await api('PATCH', `teams/${t.id}`, { name }); toast('Team renamed.'); await load(); }); };
   const erase = async (t) => { if (await sureToDelete(t)) run(async () => { await api('DELETE', `teams/${t.id}`); toast(`${t.name} was deleted.`); await load(); }); };
   return (
-    <section id="teams"><h2>All teams</h2><p>You run this site, so you can rename or delete any team. You still see only the boards that are shared with you.</p><Err>{error}</Err>
+    <section id="teams"><h2>All teams</h2><p>You run this site, so you are an admin of every team, and only you can delete one. Other people’s private boards stay hidden from you.</p><Err>{error}</Err>
       {teams && <ul className="rows">{teams.map((t) => <li key={t.id}><span className="wrap"><strong>{t.name}</strong><small className="sub">{t.admin ? `${t.admin}, ` : ''}{many(t.people, 'person')}, {many(t.boards, 'board')}</small></span><span className="nowrap"><button className="quiet" disabled={busy} aria-label={`Rename ${t.name}`} onClick={() => rename(t)}>Rename</button><button className="danger" disabled={busy} aria-label={`Delete ${t.name}`} onClick={() => erase(t)}>Delete</button></span></li>)}</ul>}
     </section>
   );
