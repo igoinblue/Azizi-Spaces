@@ -89,3 +89,26 @@ textarea { font: inherit; color: inherit; width: 100%; padding: 10px 12px; borde
 .rename { justify-self: start; align-self: flex-start; margin: -14px 0 0 10px; padding: 0; color: var(--sel); text-decoration: underline; font-size: 14px; }
 .sub { display: block; color: var(--soft); font-size: 14px; } .nowrap { white-space: nowrap; }
 @media (max-width: 760px) { .rename { grid-column: 1 / -1; grid-row: 3; margin: -6px 0 0 10px; } .links { grid-row: 4; } }
+
+/* Tables, schedules and frames */
+.parts { position: fixed; z-index: 3; bottom: 72px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 6px 10px; background: #fff; color: #1a2523; border-radius: 10px; box-shadow: 0 0 0 1px rgba(28,43,42,.12), 0 4px 14px rgba(28,43,42,.12); font-size: 14px; white-space: nowrap; }
+.parts.phone { bottom: 134px; flex-wrap: wrap; justify-content: center; gap: 6px 12px; max-width: calc(100vw - 16px); width: max-content; }
+.parts > button { padding: 6px 12px; font-weight: 600; color: var(--sel); } .parts > button:hover { background: var(--panel); }
+.parts label { display: flex; align-items: center; gap: 8px; } .parts input[type=range] { width: 120px; accent-color: var(--sel); } .parts input[type=number] { width: 60px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
+.colors { display: inline-flex; align-items: center; gap: 5px; } .colors button { width: 24px; height: 24px; padding: 0; border-radius: 5px; border: 1px solid rgba(28,43,42,.25); } .colors button[aria-pressed=true] { outline: 2px solid var(--sel); outline-offset: 1px; }
+.colors .none { background: linear-gradient(to top right, #fff 46%, #c0392b 46% 54%, #fff 54%); }
+input[type=color] { width: 34px; height: 26px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+dialog.ask.wide:has(.editor) { width: min(900px, calc(100vw - 24px)); max-width: none; }
+.editor input { margin: 0; }
+.editor { display: grid; gap: 14px; min-width: 0; } .editor p { margin: 0; } .editor .hint { font-size: 14px; color: var(--soft); }
+.editor .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; font-size: 14px; } .editor .bar label, .count { display: inline-flex; align-items: center; gap: 6px; } .count output { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.editor select { font: inherit; color: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.count button, .editor .acts button, .editor .more { padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; } .count button:hover:enabled, .editor .acts button:hover:enabled, .editor .more:hover:enabled { background: var(--panel); } .editor .more { justify-self: start; }
+.acts { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.sheet { overflow: auto; max-height: 46vh; border: 1px solid var(--line); border-radius: 8px; } .sheet table { border-collapse: collapse; min-width: 100%; }
+.sheet th { padding: 0; background: var(--panel); position: sticky; top: 0; z-index: 1; } .sheet tbody th { width: 36px; left: 0; } .sheet th button { width: 100%; min-height: 28px; padding: 2px 6px; border-radius: 0; font-size: 13px; font-weight: 600; color: var(--soft); } .sheet th button[aria-pressed=true] { background: var(--tint); color: var(--ink); }
+.sheet td { padding: 0; min-width: 110px; border: 1px solid var(--line); } .sheet td.on { box-shadow: inset 0 0 0 2px var(--sel); }
+.sheet textarea { display: block; width: 100%; padding: 8px 10px; border: 0; outline: 0; background: none; resize: none; font: 15px/1.4 inherit; font-family: inherit; color: #1a2523; }
+.plan { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 52vh; overflow: auto; } .plan li { display: flex; align-items: center; gap: 10px; font-size: 14px; padding: 2px; } .plan label { display: inline-flex; align-items: center; gap: 6px; }
+.plan input:not([type=color]) { padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; width: auto; margin: 0; } .plan .name { flex: 1; } .plan .acts { flex-wrap: nowrap; }
+@media (max-width: 760px) { .plan li { flex-wrap: wrap; padding: 10px 2px; border-bottom: 1px solid var(--line); } .plan .name { flex: 1 0 100%; } .sheet textarea, .plan input, .editor select { font-size: 16px; } }

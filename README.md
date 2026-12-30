@@ -43,6 +43,17 @@ The server checks access on every live connection and image, and a change takes 
 
 Boards made with the earlier version, before accounts, keep working for anyone with the link. Someone signed in can add one to a team from Share, and its owner can then turn the link off.
 
+## Tables, schedules and frames
+
+**More tools** in the toolbar has two additions:
+
+- **Table**: up to 40 rows and 12 columns. Choose which grid lines show and their color, and color any cells, rows or columns. Select a table and choose **Edit table** to change it, or double-click into a cell to type there.
+- **Schedule**: a bar for each project from its start date to its end date, for up to 60 projects and ten years. Choose **Edit schedule** to change it, or double-click a bar, then drag it or its ends; the dates follow.
+
+Select a frame by its edge or name to set its background color and corner radius.
+
+Tables and schedules are ordinary shapes in a group, so they sync, copy and export like anything else. The other two change Excalidraw's own code as the site is built (`spots` in `vite.config.js`). That is why its version is fixed in `package.json`: after an update, the build stops if any of those places has moved.
+
 ## Sign-in
 
 Email and password work with no setup. Until you set up email (next section), the site does not check that an address belongs to the person who typed it, and people send team invite links themselves. If someone forgets their password, the person who runs the site makes a one-time reset link under Your account. That keeps working after email is set up.

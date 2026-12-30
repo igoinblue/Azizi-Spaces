@@ -1,3 +1,4 @@
+import './frames.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Excalidraw, MainMenu, Footer, convertToExcalidrawElements, CaptureUpdateAction, FONT_FAMILY } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
@@ -5,6 +6,7 @@ import { Sync } from './sync.js';
 import { brand } from './brand.js';
 import { Brand } from './kit.jsx';
 import { Share } from './share.jsx';
+import { FramePanel, PlanEditor, TableEditor, useParts } from './tools.jsx';
 import { ask, prefs } from './ui.js';
 
 const NOTES = [['Yellow', '#ffe27a'], ['Orange', '#ffc08a'], ['Pink', '#ffb3c7'], ['Purple', '#d5c2ff'], ['Blue', '#afd7ff'], ['Green', '#c9ec9a']];
@@ -83,6 +85,8 @@ function Board({ id, home }) {
     }), { once: true });
   };
 
+  const { parts, watch, editing, setEditing } = useParts(api, viewing);
+
   const rename = async () => {
     const n = await ask({ title: 'Your name', text: 'Shown beside your cursor on every board.', input: sync.name, ok: 'Save' });
     if (n) { prefs.set('name', n.slice(0, 40)); sync.setName(n.slice(0, 40)); }
@@ -101,7 +105,7 @@ function Board({ id, home }) {
       <Excalidraw excalidrawAPI={setApi} initialData={START} isCollaborating={state.people > 1} viewModeEnabled={state.status === 'connecting' || viewing}
         handleKeyboardGlobally autoFocus aiEnabled={false} name={`${state.title || 'Board'} - ${brand.name}`}
         UIOptions={{ canvasActions: { loadScene: true, saveToActiveFile: false } }}
-        onChange={(_, app) => { sync.changed(); if (note && app.activeTool.type !== 'custom') setNote(null); }}
+        onChange={(_, app) => { sync.changed(); watch(app); if (note && app.activeTool.type !== 'custom') setNote(null); }}
         onPointerUpdate={(p) => sync.pointer(p)} onPointerDown={place}
         renderTopRightUI={() => (phone ? null :
           <div className="top">
@@ -129,6 +133,13 @@ function Board({ id, home }) {
       </Excalidraw>
       {phone && api && !viewing && <NotePicker picked={note} pick={pick} phone />}
       {phone && state.status === 'offline' && <div className="notes phone warn" role="status">{words}</div>}
+      {parts && !viewing && !editing && (
+        <div className={`parts${phone ? ' phone' : ''}`}>
+          {parts.kind === 'frame' ? <FramePanel key={parts.ids.join()} api={api} {...parts} />
+            : <button onClick={() => setEditing({ kind: parts.kind, group: parts.group })}>{parts.kind === 'table' ? 'Edit table' : 'Edit schedule'}</button>}
+        </div>)}
+      {editing?.kind === 'table' && !viewing && <TableEditor api={api} group={editing.group} onClose={() => setEditing(null)} />}
+      {editing?.kind === 'plan' && !viewing && <PlanEditor api={api} group={editing.group} onClose={() => setEditing(null)} />}
       {sharing && <Share id={id} home={home} onClose={() => setSharing(false)} />}
     </div>
   );

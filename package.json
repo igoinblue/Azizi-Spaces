@@ -1,16 +1,16 @@
 {
   "name": "azizi-spaces",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "vite build",
     "dev": "vite build && wrangler dev",
     "deploy": "vite build && wrangler deploy",
-    "test": "vite build && node test/access.mjs && node test/email.mjs && node test/live.mjs"
+    "test": "vite build && node test/access.mjs && node test/email.mjs && node test/live.mjs && node test/tools.mjs"
   },
   "dependencies": {
-    "@excalidraw/excalidraw": "^0.18.1",
+    "@excalidraw/excalidraw": "0.18.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

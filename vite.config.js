@@ -13,10 +13,32 @@ const fonts = {
   closeBundle() { cpSync('node_modules/@excalidraw/excalidraw/dist/prod/fonts', 'dist/fonts', { recursive: true }); if (!existsSync('dist/_headers')) throw new Error('missing _headers'); },
 };
 
+// Lets a frame have its own background and corner radius (see client/frames.js),
+// and puts Table and Schedule in the More tools menu (see client/tools.jsx).
+// If an Excalidraw update changes this code, the build stops and says so.
+const spots = [
+  ['frame outline and clipping', 2, /(\w+)\.roundRect\(0,0,(\w+)\.width,\2\.height,(\w+\.radius\/\w+\.zoom\.value)\)/g, '$1.roundRect(0,0,$2.width,$2.height,window.frameLook.radius($2,$3))'],
+  ['frame background', 1, /(\w+)\.filter\((\w+)=>!(\w+)\(\2\)\)\.forEach\((\w+)=>\{try\{let (\w+)=\4\.frameId\|\|(\w+)\.frameToHighlight\?\.id;(?=if\(.{1,80}?return;if\((\w+)\.save\(\))/g, 'window.frameLook.paint($1,$7,$6),$&'],
+  ['frame outline in SVG', 1, /(\w+)\.setAttribute\("height",`\$\{(\w+)\.height\}px`\),\1\.setAttribute\("rx",(\w+\.radius)\.toString\(\)\),\1\.setAttribute\("ry",\3\.toString\(\)\)/g, '$1.setAttribute("height",`${$2.height}px`),$1.setAttribute("rx",window.frameLook.radius($2,$3)),$1.setAttribute("ry",window.frameLook.radius($2,$3))'],
+  ['frame clipping in SVG', 1, /setAttribute\("height",`\$\{(\w+)\.height\}`\),(\w+)\|\|\((\w+)\.setAttribute\("rx",`\$\{(\w+\.radius)\}`\),\3\.setAttribute\("ry",`\$\{\4\}`\)\)/g, 'setAttribute("height",`${$1.height}`),$2||($3.setAttribute("rx",window.frameLook.radius($1,$4)),$3.setAttribute("ry",window.frameLook.radius($1,$4)))'],
+  ['frame background in SVG', 1, /(\w+)=\((\w+),(\w+),(\w+),(\w+),(\w+),(\w+)\)=>\{\5&&\((?=\2\.filter\((\w+)=>!\w+\(\8\)\)\.forEach\((\w+)=>\{if\(!\9\.isDeleted\))/g, '$&window.frameLook.svg($2,$5,$7),'],
+  ['More tools menu', 1, /(\w+)\((\w+)\.Item,\{onSelect:\(\)=>\w+\.setActiveTool\(\{type:"frame"\}\)[^}]*"data-testid":"toolbar-frame",[^}]*\}\),/g, '$&...window.moreTools().map(o=>$1($2.Item,o,o["data-testid"])),'],
+];
+const found = spots.map(() => 0);
+const additions = {
+  name: 'additions',
+  transform(code, id) {
+    if (!id.includes('@excalidraw/excalidraw/dist')) return;
+    spots.forEach(([, , from, to], i) => { found[i] += [...code.matchAll(from)].length; code = code.replace(from, to); });
+    return { code, map: null };
+  },
+  buildEnd() { spots.forEach(([what, n], i) => { if (found[i] !== n) this.error(`Excalidraw's code for the ${what} has changed: found ${found[i]} places, expected ${n}. Update "spots" in vite.config.js.`); }); },
+};
+
 const escape = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const branding = { name: 'branding', transformIndexHtml: { order: 'pre', handler: (html) => html.replace(/%(name|tagline|panel)%/g, (_, k) => escape(brand[k])) } };
 
 export default defineConfig({
-  root: 'client', publicDir: 'public', plugins: [react(), fonts, branding],
+  root: 'client', publicDir: 'public', plugins: [react(), fonts, additions, branding],
   build: { outDir: '../dist', emptyOutDir: true, chunkSizeWarningLimit: 4000, target: 'es2022' },
 });
