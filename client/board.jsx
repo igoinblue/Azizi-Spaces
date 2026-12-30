@@ -6,6 +6,7 @@ import { Sync } from './sync.js';
 import { brand } from './brand.js';
 import { Brand } from './kit.jsx';
 import { Share } from './share.jsx';
+import { fileId } from './images.js';
 import { FramePanel, ImagePanel, PlanEditor, Popup, TableEditor, TableHandles, useParts } from './tools.jsx';
 import { ask, prefs } from './ui.js';
 
@@ -91,7 +92,7 @@ function Board({ id, home }) {
     const n = await ask({ title: 'Your name', text: 'Shown beside your cursor on every board.', input: sync.name, ok: 'Save' });
     if (n) { prefs.set('name', n.slice(0, 40)); sync.setName(n.slice(0, 40)); }
   };
-  const words = { connecting: 'Opening…', live: state.dirty ? 'Saving…' : 'Saved', offline: state.dirty ? 'Offline. Keep this tab open' : 'Reconnecting…' }[state.status];
+  const words = { connecting: 'Opening…', live: state.dirty ? 'Saving…' : state.photos ? 'Saving photo…' : 'Saved', offline: state.dirty ? 'Offline. Keep this tab open' : 'Reconnecting…' }[state.status];
 
   const end = {
     missing: ['This board does not exist', 'It may have been deleted, or part of the link is missing.'],
@@ -103,7 +104,7 @@ function Board({ id, home }) {
   return (
     <div className="canvas">
       <Excalidraw excalidrawAPI={setApi} initialData={START} isCollaborating={state.people > 1} viewModeEnabled={state.status === 'connecting' || viewing}
-        handleKeyboardGlobally autoFocus aiEnabled={false} name={`${state.title || 'Board'} - ${brand.name}`}
+        handleKeyboardGlobally autoFocus aiEnabled={false} generateIdForFile={fileId} name={`${state.title || 'Board'} - ${brand.name}`}
         UIOptions={{ canvasActions: { loadScene: true, saveToActiveFile: false } }}
         onChange={(_, app) => { sync.changed(); watch(app); if (note && app.activeTool.type !== 'custom') setNote(null); }}
         onPointerUpdate={(p) => sync.pointer(p)} onPointerDown={(tool, down) => { press(tool, down); place(tool, down); }}
@@ -134,7 +135,7 @@ function Board({ id, home }) {
       {phone && api && !viewing && <NotePicker picked={note} pick={pick} phone />}
       {phone && state.status === 'offline' && <div className="notes phone warn" role="status">{words}</div>}
       {parts?.lines && !viewing && !editing && <TableHandles key={parts.group} api={api} group={parts.group} lines={parts.lines} />}
-      {parts?.kind === 'image' && !viewing && <Popup box={parts.box} phone={phone}><ImagePanel api={api} {...parts} showLocked={showLocked} name={state.title || 'Board'} /></Popup>}
+      {parts?.kind === 'image' && !viewing && <Popup box={parts.box} phone={phone}><ImagePanel api={api} sync={sync} {...parts} showLocked={showLocked} name={state.title || 'Board'} /></Popup>}
       {parts && parts.kind !== 'image' && !viewing && !editing && (
         <div className={`parts${phone ? ' phone' : ''}`}>
           {parts.kind === 'frame' ? <FramePanel key={parts.ids.join()} api={api} {...parts} />

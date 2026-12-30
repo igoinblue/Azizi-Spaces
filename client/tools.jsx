@@ -6,7 +6,7 @@ import { COLORS, fits, groupOf, newId } from './parts.js';
 import { blank, GRIDS, key, LIMIT, linesOf, newTable, readTable, resizeTable, saveTable, SIZE, tidyTable, writeTable } from './table.js';
 import { LIMIT as PROJECTS, newPlan, newRow, problem, readPlan, savePlan, tidyPlan, toDay, today, writePlan } from './plan.js';
 import { look } from './frames.js';
-import { download } from './images.js';
+import { download, downloadOriginal, wasShrunk } from './images.js';
 
 const kindOf = (e) => (e?.customData?.cell || e?.customData?.grid ? 'table' : e?.customData?.plan ? 'plan' : null);
 
@@ -118,12 +118,17 @@ const Tool = ({ name, icon, ...rest }) => <button aria-label={name} title={name}
 const shortcut = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, ...more }));
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
 
-export function ImagePanel({ api, ids, files, locked, name, showLocked }) {
+export function ImagePanel({ api, sync, ids, files, locked, name, showLocked }) {
   const { busy, run } = useAction();
   const save = () => run(async () => {
     const have = api.getFiles();
     if (files.some((f) => !have[f]?.dataURL)) return toast('Still loading. Try again in a moment.');
-    for (const [i, f] of files.entries()) { await download(have[f].dataURL, files.length > 1 ? `${name} image ${i + 1}` : `${name} image`); if (i < files.length - 1) await new Promise((r) => setTimeout(r, 300)); } // browsers drop downloads started all at once
+    let copy = false;
+    for (const [i, f] of files.entries()) {
+      if (!await downloadOriginal(sync.originalUrl(f), f)) { await download(have[f].dataURL, files.length > 1 ? `${name} image ${i + 1}` : `${name} image`); copy ||= await wasShrunk(have[f].dataURL); }
+      if (i < files.length - 1) await new Promise((r) => setTimeout(r, 300)); // browsers drop downloads started all at once
+    }
+    if (copy) toast(`Saved the board’s copy (${copy}). The original was not kept, or is still uploading.`);
   });
   const lock = (on) => {
     api.updateScene({

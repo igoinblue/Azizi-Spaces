@@ -53,7 +53,8 @@ export class Directory extends DurableObject {
       CREATE TABLE IF NOT EXISTS board_people (board TEXT, user TEXT, role TEXT NOT NULL, PRIMARY KEY (board, user)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS visits (user TEXT, board TEXT, at INTEGER, star INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, board)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS confirms (hash TEXT PRIMARY KEY, email TEXT NOT NULL, user TEXT, invite TEXT, expires INTEGER) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS mailed (n INTEGER PRIMARY KEY, who TEXT NOT NULL, at INTEGER);`);
+      CREATE TABLE IF NOT EXISTS mailed (n INTEGER PRIMARY KEY, who TEXT NOT NULL, at INTEGER);
+      CREATE TABLE IF NOT EXISTS originals (board TEXT PRIMARY KEY, bytes INTEGER NOT NULL) WITHOUT ROWID;`);
     // Added after the first release. "verified": we know the address is theirs.
     const has = (table, column) => this.all(`PRAGMA table_info(${table})`).some((c) => c.name === column);
     if (!has('users', 'verified')) { this.run('ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0'); this.run('UPDATE users SET verified = 1 WHERE pass IS NULL'); } // no password: made by Google sign-in
@@ -69,6 +70,11 @@ export class Directory extends DurableObject {
   run(q, ...a) { this.sql.exec(q, ...a); }
   tx(f) { return this.ctx.storage.transactionSync(f); }
   boardObject(id) { return this.env.BOARD.get(this.env.BOARD.idFromName(id)); }
+
+  // ---------- space for original photos ----------
+  /** Cloudflare's free plan stops saving once 5 GB is used, so originals may only take part of it. */
+  roomForOriginal(size) { return this.one('SELECT COALESCE(SUM(bytes), 0) AS n FROM originals').n + size <= Number(this.env.ORIGINALS_GB ?? 3) * 1e9; }
+  originalsOn(board, bytes) { if (bytes) this.run('INSERT OR REPLACE INTO originals (board, bytes) VALUES (?, ?)', board, bytes); else this.run('DELETE FROM originals WHERE board = ?', board); }
 
   // ---------- who may do what ----------
   role(userId, board) {
@@ -559,6 +565,7 @@ export class Directory extends DurableObject {
   }
   async erase(id) {
     await this.boardObject(id).destroy();
+    this.originalsOn(id, 0);
     this.tx(() => { this.run('DELETE FROM boards WHERE id = ?', id); this.run('DELETE FROM board_people WHERE board = ?', id); this.run('DELETE FROM visits WHERE board = ?', id); });
   }
   /** Once a day while the trash holds anything: erase what has been there 30 days. */

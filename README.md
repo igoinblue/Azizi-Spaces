@@ -101,16 +101,18 @@ This was tested against a stand-in for Resend and Cloudflare's local simulator. 
 
 ## Lots of images
 
-Pictures are shrunk before upload: at most 1440 px on the long side, saved as WebP when that is smaller. In the test, a 1.8 MB PNG became 145 KB. SVGs and GIFs are not re-encoded. After shrinking, an image can be up to 10 MB (`MAX_FILE` in `src/rules.js`). Tools pop up over a selected image: download, crop, lock, duplicate and delete. The download is the shrunken copy, as the original is not kept. Click a locked image to unlock it.
+Boards show a light copy of each photo: at most 1920 px on the long side, as WebP. In the test, an 11.7 MB photo became 224 KB. The browser makes it in the background when the photo is added. SVGs and small pictures (up to 300 KB and 1920 px) are left as they are. What a board shows can be up to 10 MB (`MAX_FILE` in `src/rules.js`).
 
-At first, images are kept with their board, inside the 5 GB that is free. That is about 25,000 pictures at 200 KB each. For more, switch to Cloudflare R2, which is about ten times cheaper per GB. It asks for a payment method, even for its free 10 GB.
+The original, up to 50 MB (`MAX_ORIGINAL`), is sent after the light copy and is loaded only when someone presses **Download**. Tools pop up over a selected image: download, crop, lock, duplicate and delete. Click a locked image to unlock it. Some images have no original: those added before version 0.10, pasted from another board, or added when the space was full. Download then saves the board's copy. Adding the same photo again gives it back its original.
+
+At first, everything is kept with the boards, inside the 5 GB that is free. **On the free plan, Cloudflare stops saving when that is full**, so originals may take only 3 GB of it over all boards (`ORIGINALS_GB` in `wrangler.jsonc`). That is about 375 photos of 8 MB. After that, new photos keep only their light copy, and the person adding them is told. For more, switch to Cloudflare R2, which is about ten times cheaper per GB. It asks for a payment method, even for its free 10 GB (about 1,250 such photos).
 
 1. Turn on R2 in the Cloudflare dashboard.
 2. Run `npx wrangler r2 bucket create azizi-spaces-files`.
-3. In `wrangler.jsonc`, uncomment the `r2_buckets` line.
+3. In `wrangler.jsonc`, uncomment the `r2_buckets` line and raise `ORIGINALS_GB`, for example to 9 to stay within the free 10 GB.
 4. Run `npm run deploy`.
 
-Images uploaded before the switch keep working. Images no longer on a board are removed after a day, the next time someone opens the board.
+Images uploaded before the switch keep working. Images no longer on a board are removed with their originals after a day, the next time someone opens the board.
 
 ## What it costs
 
@@ -120,7 +122,7 @@ Prices checked 29 December 2026 on Cloudflare's [Durable Objects](https://develo
 | --- | --- |
 | Team of 10, five of them on one board 4 hours every day | $0 (about 15% of the free daily allowance) |
 | 60 people across 20 boards, 6 hours every workday | about $16 (paid plan: $5 minimum, plus use) |
-| 100 GB of images in R2, about 500,000 pictures | about $1.70 more |
+| 100 GB of original photos in R2, about 12,500 at 8 MB | about $1.35 to $1.70 more |
 
 The assumptions: a board counts as awake for the whole session, and each person is moving their mouse 30% of the time, which sends 12.5 updates a second.
 

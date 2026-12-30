@@ -21,7 +21,9 @@
   // "open": anyone can create an account.
   // "EMAIL_FROM": the address emails come from, such as "hello@example.com", on
   // a domain you own. Empty means the site sends no email. See "Email" in README.md.
-  "vars": { "SIGNUP": "invite", "EMAIL_FROM": "hello@azizidevelopments.net" }
+  // "ORIGINALS_GB": how much space full-size photos may take, over all boards. See
+  // "Lots of images" in README.md.
+  "vars": { "SIGNUP": "invite", "ORIGINALS_GB": "3", "EMAIL_FROM": "hello@azizidevelopments.net" }
 
   // Only to send through Cloudflare instead of Resend (needs the paid plan):
   // , "send_email": [{ "name": "EMAIL" }]

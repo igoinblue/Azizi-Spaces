@@ -25,6 +25,13 @@ const spots = [
   ['frame clipping in SVG', 1, /setAttribute\("height",`\$\{(\w+)\.height\}`\),(\w+)\|\|\((\w+)\.setAttribute\("rx",`\$\{(\w+\.radius)\}`\),\3\.setAttribute\("ry",`\$\{\4\}`\)\)/g, 'setAttribute("height",`${$1.height}`),$2||($3.setAttribute("rx",window.frameLook.radius($1,$4)),$3.setAttribute("ry",window.frameLook.radius($1,$4)))'],
   ['frame background in SVG', 1, /(\w+)=\((\w+),(\w+),(\w+),(\w+),(\w+),(\w+)\)=>\{\5&&\((?=\2\.filter\((\w+)=>!\w+\(\8\)\)\.forEach\((\w+)=>\{if\(!\9\.isDeleted\))/g, '$&window.frameLook.svg($2,$5,$7),'],
   ['More tools menu', 1, /(\w+)\((\w+)\.Item,\{onSelect:\(\)=>\w+\.setActiveTool\(\{type:"frame"\}\)[^}]*"data-testid":"toolbar-frame",[^}]*\}\),/g, '$&...window.moreTools().map(o=>$1($2.Item,o,o["data-testid"])),'],
+  // Excalidraw keeps a second copy of every image it has drawn, as large as it is on the screen: up to 67 MB each.
+  // Drawing from the image itself is faster and keeps none. Dark mode and cropping still need the copy.
+  ['drawing images', 1, /(case"image":case"text":case"iframe":case"embeddable":\{if\(\w+\.generateElementShape\((\w+),(\w+)\),)\3\.isExporting\)(\{let\[(?:\w+,){3}\w+\]=\w+\(\2,\w+\),\w+=\(\w+\+\w+\)\/2\+(\w+)\.scrollX)/g, '$1$3.isExporting||$2.type==="image"&&$5.theme==="light"&&$5.croppingElementId!==$2.id)$4'],
+  ['image quality when zoomed out', 1, /(\w+)\.drawImage\((\w+),(\w+),(\w+),(\w+),(\w+),0,0,(\w+)\.width,\7\.height\)/g, '$1.imageSmoothingQuality="medium",$&'],
+  // Excalidraw shrinks photos in a way that freezes the page. See client/images.js.
+  ['shrinking images', 1, /(\w+)=await (\w+)\(\1,\{maxWidthOrHeight:\w+\}\)/g, '$1=await window.previewImage($1)??await $2($1,{maxWidthOrHeight:1440})'],
+  ['image beside the cursor', 1, /=await (\w+)\((\w+),\{maxWidthOrHeight:96\}\)/g, '=await window.previewImage($2,96)??await $1($2,{maxWidthOrHeight:96})'],
   ['largest image', 1, /=1440,(\w+)=4\*1024\*1024,/g, `=1440,$1=${MAX_FILE},`],
 ];
 const found = spots.map(() => 0);

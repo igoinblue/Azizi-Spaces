@@ -1,6 +1,6 @@
 import { reconcileElements, restoreElements, CaptureUpdateAction, isInvisiblySmallElement } from '@excalidraw/excalidraw';
 import { beats, accepts, MAX_ELEMENT } from '../src/rules.js';
-import { shrink, toDataURL } from './images.js';
+import { originals, ready, sendOriginal, shrink, toDataURL } from './images.js';
 
 const LIVE_MS = 80;      // how often cursors and unfinished drags are sent
 const SAVE_IDLE = 400;   // save this long after the last change...
@@ -34,16 +34,16 @@ export class Sync {
     const on = (t, f) => addEventListener(t, f);
     on('online', () => this.status === 'offline' && this.open());
     on('pagehide', () => this.save());
-    on('beforeunload', (e) => { if (this.dirty().length) { this.save(); e.preventDefault(); } });
+    on('beforeunload', (e) => { if (this.dirty().length || this.photosLeft().length) { this.save(); e.preventDefault(); } });
     setInterval(() => {
       if (this.ws?.readyState !== 1) return;
       if (Date.now() - this.heard > 70_000) return this.lost(); // a dead line that never closed
       this.ws.send('ping');
     }, 30_000);
-    setInterval(() => { this.flushWaiting(); this.syncFiles(); }, 700);
+    setInterval(() => { this.flushWaiting(); this.syncFiles(); this.syncOriginals(); }, 700);
   }
 
-  state() { this.onState({ status: this.status, role: this.role, title: this.title, name: this.name, people: this.peers.size + 1, dirty: this.dirty().length > 0 }); }
+  state() { this.onState({ photos: this.photosLeft().length > 0, status: this.status, role: this.role, title: this.title, name: this.name, people: this.peers.size + 1, dirty: this.dirty().length > 0 }); }
   setStatus(s) { this.status = s; this.state(); }
 
   // ---- connection ----
@@ -238,7 +238,7 @@ export class Sync {
   async upload(id, file) {
     this.files.set(id, 'busy');
     try {
-      const blob = await shrink(file);
+      const blob = await (ready.has(id) ? (await fetch(file.dataURL)).blob() : shrink(file));
       const res = await fetch(`${this.filesUrl}/${id}`, { method: 'PUT', headers: { 'content-type': blob.type }, body: blob });
       if (!res.ok) throw Object.assign(new Error(), { status: res.status });
       this.files.set(id, 'have'); this.markSaved(id);
@@ -247,6 +247,26 @@ export class Sync {
       this.files.set(id, Date.now() + (final ? 1e9 : 5000));
       if (final) this.api.setToast({ message: err.status === 507 ? 'This board has no room for more images.' : 'That image could not be stored. Others will not see it.', duration: 6000 });
     }
+  }
+  /** Photos on this board whose original is not on the server yet. */
+  photosLeft() {
+    if (!originals.size || !this.api) return [];
+    const used = new Set(this.elements().filter((e) => e.type === 'image' && !e.isDeleted).map((e) => e.fileId));
+    return [...originals.keys()].filter((id) => used.has(id));
+  }
+  originalUrl(id) { return `${this.filesUrl}/${id}/original`; }
+  /** One at a time, after the light copy, so that others see the photo first. */
+  async syncOriginals() {
+    if (this.sending || this.status !== 'live' || !this.canEdit || Date.now() < (this.nextPhoto ?? 0)) return;
+    const id = this.photosLeft().find((f) => this.files.get(f) === 'have');
+    if (!id) return;
+    this.sending = true; this.state();
+    try {
+      const problem = await sendOriginal(this.originalUrl(id), originals.get(id));
+      originals.delete(id); this.photoTries = 0;
+      if (problem) this.api.setToast({ message: problem, duration: 8000 });
+    } catch { this.photoTries = (this.photoTries ?? 0) + 1; this.nextPhoto = Date.now() + Math.min(60_000, 3000 * 2 ** this.photoTries); }
+    this.sending = false; this.state();
   }
   /** Tells everyone the image can be fetched now. */
   markSaved(id) {

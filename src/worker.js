@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Directory } from './directory.js';
 import { google } from './google.js';
-import { accepts, beats, FILE_ID, IMAGE_TYPES, MAX_ELEMENT, MAX_FILE } from './rules.js';
+import { accepts, beats, FILE_ID, IMAGE_TYPES, MAX_ELEMENT, MAX_FILE, MAX_ORIGINAL } from './rules.js';
 
 const BOARD_ID = /^[A-Za-z0-9]{22}$/;
 const MAX_ELEMENTS = 20_000;
@@ -17,8 +17,9 @@ const cleanName = (v, fallback, max = 80) => (typeof v === 'string' && v.trim().
 // What others on the board see. Account ids stay on the server.
 const shown = (p) => ({ id: p.id, name: p.user ? p.name : `${p.name} (guest)` });
 
-function imageResponse(body, type) {
+function imageResponse(body, type, more) {
   return new Response(body, { headers: {
+    ...more,
     'content-type': IMAGE_TYPES.has(type) ? type : 'application/octet-stream',
     'cache-control': 'private, max-age=31536000, immutable', // a file never changes under its id
     'x-content-type-options': 'nosniff',
@@ -42,6 +43,34 @@ function refuse(code, reason) {
   return new Response(null, { status: 101, webSocket: client });
 }
 
+/** The photo as it was added, for Download. Boards themselves only load the light copy. */
+async function originalPhoto(request, env, { directory, board, id, file, role }) {
+  const { method } = request, key = `${id}/${file}/original`;
+  if (method === 'GET' || method === 'HEAD') {
+    const about = await board.aboutOriginal(file);
+    if (!about) return method === 'HEAD' ? new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } }) : json({ error: 'not found' }, 404);
+    const name = encodeURIComponent(about.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+    const headers = { 'content-disposition': `attachment; filename*=UTF-8''${name}`, 'content-length': String(about.size) };
+    if (method === 'HEAD') return imageResponse(null, about.type, headers);
+    const body = about.pieces ? await board.readOriginal(file) : (await env.FILES?.get(key))?.body;
+    return body ? imageResponse(body.pipeThrough(new FixedLengthStream(about.size)), about.type, headers) : json({ error: 'not found' }, 404);
+  }
+  if (method !== 'PUT') return json({ error: 'not allowed' }, 405);
+  if (role === 'view') return json({ error: 'view only' }, 403);
+  const type = request.headers.get('content-type'), size = Number(request.headers.get('content-length'));
+  if (!IMAGE_TYPES.has(type)) return json({ error: 'not an image' }, 415);
+  if (!(size > 0) || !request.body) return json({ error: 'empty' }, 411);
+  if (size > MAX_ORIGINAL) return json({ error: 'too big' }, 413);
+  if (!await board.hasFile(file)) return json({ error: 'not found' }, 404); // the light copy comes first
+  if (await board.aboutOriginal(file)) return json({ ok: true });
+  if (!await directory.roomForOriginal(size)) return json({ error: 'full' }, 507);
+  let name = ''; try { name = decodeURIComponent(request.headers.get('x-wb-name') ?? ''); } catch { /* not a name */ }
+  name = name.replace(/[\\/:*?"<>|\x00-\x1f\x7f]+/g, ' ').trim().slice(-150).toWellFormed() || 'Photo';
+  if (env.FILES) { await env.FILES.put(key, request.body, { httpMetadata: { contentType: type } }); await board.noteOriginal(file, type, name, size, null); }
+  else if (!await board.keepOriginal(file, type, name, size, request.body)) return json({ error: 'incomplete' }, 400);
+  return json({ ok: true }, 201);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url), { pathname } = url, method = request.method;
@@ -54,7 +83,7 @@ export default {
 
     if (pathname.startsWith('/api/google/')) return google(request, env, { url, token, directory, sessionCookie });
 
-    const m = pathname.match(/^\/api\/boards\/([^/]+)\/(ws|files\/([^/]+))$/);
+    const m = pathname.match(/^\/api\/boards\/([^/]+)\/(ws|files\/([^/]+?)(\/original)?)$/);
     if (!m) { // accounts, teams and sharing
       if (Number(request.headers.get('content-length')) > 20_000) return json({ error: 'Too big.' }, 413);
       const headers = new Headers({ 'x-wb-session': token, 'cf-connecting-ip': request.headers.get('cf-connecting-ip') ?? '' });
@@ -66,7 +95,7 @@ export default {
     }
 
     // Everything below touches a board's contents, so check access first.
-    const [, id, rest, file] = m;
+    const [, id, rest, file, original] = m;
     if (!BOARD_ID.test(id)) return json({ error: 'not found' }, 404);
     const board = env.BOARD.get(env.BOARD.idFromName(id));
     const who = await directory.access(token, id, rest === 'ws');
@@ -85,6 +114,7 @@ export default {
       return board.fetch(new Request(request, { headers }));
     }
     if (!FILE_ID.test(file) || role === 'none') return json({ error: 'not found' }, 404);
+    if (original) return originalPhoto(request, env, { directory, board, id, file, role });
     if (method === 'GET') {
       const stored = await env.FILES?.get(`${id}/${file}`); // straight from R2, without waking the board
       if (stored) return imageResponse(stored.body, stored.httpMetadata?.contentType);
@@ -203,12 +233,55 @@ export class Board extends DurableObject {
     if (f.data) return { type: f.type, data: f.data };
     this.pieces();
     if (!this.all('SELECT 1 FROM pieces WHERE file = ? LIMIT 1', file).length) return null;
-    let n = 0;
-    const next = () => this.all('SELECT data FROM pieces WHERE file = ? AND n = ?', file, n++)[0]?.data;
-    return { type: f.type, data: new ReadableStream({ type: 'bytes', pull(c) { const data = next(); if (data) c.enqueue(new Uint8Array(data)); else c.close(); } }) };
+    return { type: f.type, data: this.readPieces(file) };
   }
+  readPieces(key) {
+    let n = 0;
+    const next = () => this.all('SELECT data FROM pieces WHERE file = ? AND n = ?', key, n++)[0]?.data;
+    return new ReadableStream({ type: 'bytes', pull(c) { const data = next(); if (data) c.enqueue(new Uint8Array(data)); else { c.close(); c.byobRequest?.respond(0); } } });
+  }
+  // ---- original photos, kept only to be downloaded ----
+  hasFile(file) { return this.exists() && this.all('SELECT 1 FROM files WHERE id = ?', file).length > 0; }
+  originals() { this.pieces(); this.sql.exec('CREATE TABLE IF NOT EXISTS originals (id TEXT PRIMARY KEY, type TEXT, name TEXT, size INTEGER, pieces TEXT) WITHOUT ROWID'); }
+  aboutOriginal(file) {
+    if (!this.exists()) return null;
+    this.originals();
+    return this.all('SELECT type, name, size, pieces FROM originals WHERE id = ?', file)[0] ?? null;
+  }
+  async noteOriginal(file, type, name, size, pieces) {
+    this.originals();
+    this.sql.exec('INSERT OR REPLACE INTO originals (id, type, name, size, pieces) VALUES (?, ?, ?, ?, ?)', file, type, name, size, pieces);
+    await this.countOriginals();
+  }
+  /** Tells the directory how much this board holds. A total, not a change, so a lost message corrects itself. */
+  countOriginals() { return this.directory().originalsOn(this.getMeta('id'), this.all('SELECT COALESCE(SUM(size), 0) AS n FROM originals')[0].n); }
+  /** Written piece by piece as it arrives, so a large photo never fills the memory. */
+  async keepOriginal(file, type, name, size, body) {
+    this.originals();
+    const key = `~${crypto.randomUUID()}`, piece = new Uint8Array(PIECE); let used = 0, n = 0, total = 0, done = false;
+    const write = () => { this.sql.exec('INSERT INTO pieces (file, n, data) VALUES (?, ?, ?)', key, n++, piece.slice(0, used)); used = 0; };
+    (this.arriving ??= new Set()).add(key);
+    try {
+      for await (let part of body) {
+        total += part.byteLength; if (total > size) return false;
+        while (part.byteLength) { const take = Math.min(part.byteLength, PIECE - used); piece.set(part.subarray(0, take), used); used += take; part = part.subarray(take); if (used === PIECE) write(); }
+      }
+      if (total !== size || !this.hasFile(file) || this.aboutOriginal(file)) return total === size;
+      if (used) write();
+      await this.noteOriginal(file, type, name, size, key);
+      return done = true;
+    } finally { this.arriving.delete(key); if (!done && this.exists() && !this.all('SELECT 1 FROM originals WHERE pieces = ?', key).length) this.sql.exec('DELETE FROM pieces WHERE file = ?', key); }
+  }
+  readOriginal(file) { const about = this.aboutOriginal(file); return about?.pieces ? this.readPieces(about.pieces) : null; }
+
   async dropFiles(ids) {
     const board = this.getMeta('id');
+    this.originals();
+    for (const f of ids) {
+      const about = this.aboutOriginal(f); if (!about) continue;
+      if (about.pieces) this.sql.exec('DELETE FROM pieces WHERE file = ?', about.pieces); else await this.env.FILES?.delete(`${board}/${f}/original`);
+      this.sql.exec('DELETE FROM originals WHERE id = ?', f);
+    }
     if (this.env.FILES) for (let i = 0; i < ids.length; i += 1000) await this.env.FILES.delete(ids.slice(i, i + 1000).map((f) => `${board}/${f}`));
     this.pieces();
     for (const f of ids) { this.sql.exec('DELETE FROM files WHERE id = ?', f); this.sql.exec('DELETE FROM pieces WHERE file = ?', f); }
@@ -223,6 +296,9 @@ export class Board extends DurableObject {
     const used = new Set(this.all("SELECT json_extract(data, '$.fileId') AS f FROM elements WHERE json_extract(data, '$.type') = 'image'").map((r) => r.f));
     const unused = files.map((r) => r.id).filter((f) => !used.has(f));
     if (unused.length) await this.dropFiles(unused);
+    this.originals(); // uploads that were cut off
+    for (const { file } of this.all("SELECT DISTINCT file FROM pieces WHERE file LIKE '~%' AND file NOT IN (SELECT pieces FROM originals WHERE pieces IS NOT NULL)")) if (!this.arriving?.has(file)) this.sql.exec('DELETE FROM pieces WHERE file = ?', file);
+    if (unused.length) this.ctx.waitUntil(this.countOriginals().catch(() => {}));
   }
 
   // ---- live editing ----

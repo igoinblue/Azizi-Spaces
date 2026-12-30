@@ -67,9 +67,10 @@ const file = await b.evaluate(() => Object.values(window.board.api.getFiles())[0
 console.log(`     picture: ${Math.round((png.length * 0.75) / 1024)} KB as chosen, ${Math.round(((file.dataURL.length - 23) * 0.75) / 1024)} KB stored (${file.mimeType})`);
 
 // Downloading it, by the person who did not add it
+await until('the original is stored too', () => a.evaluate(() => !window.board.sync.photosLeft().length && !window.board.sync.sending));
 const pic = (await all(b)).find((e) => e.type === 'image'); await b.evaluate((id) => window.board.api.updateScene({ appState: { selectedElementIds: { [id]: true }, selectedGroupIds: {} } }), pic.id);
 const [saved] = await Promise.all([b.waitForEvent('download'), b.click('.popup [aria-label="Download"]')]), bytes = readFileSync(await saved.path());
-assert.match(saved.suggestedFilename(), /image\.png$/); assert.equal(bytes.toString('latin1', 1, 4), 'PNG'); assert.equal(bytes.readUInt32BE(16), 1440); assert.equal(bytes.readUInt32BE(20), 960); console.log('ok   an image can be downloaded'); if (process.env.SHOTS) await b.screenshot({ path: `${process.env.SHOTS}/11-download.png` });
+assert.equal(saved.suggestedFilename(), 'photo.png'); assert.ok(bytes.equals(Buffer.from(png, 'base64'))); console.log('ok   the original can be downloaded'); if (process.env.SHOTS) await b.screenshot({ path: `${process.env.SHOTS}/11-download.png` });
 // The rest of the tools that pop up over an image
 const imgs = async (p) => (await all(p)).filter((e) => e.type === 'image'), onScreen = (p) => p.evaluate((id) => { const e = window.board.api.getSceneElements().find((x) => x.id === id), s = window.board.api.getAppState(), z = s.zoom.value; return { x: (e.x + s.scrollX) * z, y: (e.y + s.scrollY) * z, w: e.width * z, h: e.height * z }; }, pic.id);
 const tool = (name) => b.click(`.popup [aria-label="${name}"]`), spot = await onScreen(b), bar = await b.locator('.popup').boundingBox();
