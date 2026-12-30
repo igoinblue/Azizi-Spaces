@@ -36,17 +36,21 @@ export function Teams({ home, teamId, view }) {
   const renameTeam = async () => { const name = await newName(team); if (name) act(() => api('PATCH', `teams/${teamId}`, { name }), 'Team renamed.'); };
   const rename = async (b) => { setMenu(null); const title = await ask({ title: 'Rename board', input: b.title, ok: 'Rename' }); if (title) act(() => api('PATCH', `boards/${b.id}`, { title })); };
   const erase = async (b) => { setMenu(null); if (await ask({ title: `Delete “${b.title}” forever?`, text: 'Its contents and images are erased. This cannot be undone.', ok: 'Delete forever' })) act(() => api('DELETE', `boards/${b.id}`), 'Board deleted.'); };
-  const move = async (b, to) => act(() => api('PATCH', `boards/${b.id}`, { team: to.id }), `Moved to ${to.name}.`);
+  const move = (b, to) => { setMenu(null); return run(async () => {
+    const { takes } = await api('PATCH', `boards/${b.id}`, { team: to.id }) ?? {};
+    if (takes) { if (!(await ask({ title: `Move “${b.title}” to ${to.name}?`, text: `${takes} owns this board but is not in ${to.name}. You become its owner, and ${takes} can no longer open it unless it is shared by link.`, ok: 'Move board' }))) return; await api('PATCH', `boards/${b.id}`, { team: to.id, take: true }); }
+    toast(`Moved to ${to.name}.`); await load();
+  }); };
 
-  const others = home.teams.filter((t) => t.id !== teamId), dated = ['recent', 'trash'].includes(view) ? SORTS[0] : sort, day = (b) => when(b[dated[0] === 'title' ? 'updated' : dated[0]]), here = view === 'members' ? 'Members' : VIEWS.find(([v]) => v === view)?.[1];
+  const runs = home.me.owner, others = home.teams.filter((t) => t.id !== teamId), dated = ['recent', 'trash'].includes(view) ? SORTS[0] : sort, day = (b) => when(b[dated[0] === 'title' ? 'updated' : dated[0]]), here = view === 'members' ? 'Members' : VIEWS.find(([v]) => v === view)?.[1];
   const row = (b) => (
     <tr key={b.id}>
       <td className="star"><button className="quiet" aria-pressed={b.star} aria-label={b.star ? `Unstar ${b.title}` : `Star ${b.title}`} onClick={() => act(() => api('PATCH', `boards/${b.id}`, { star: !b.star }))} disabled={!!b.trashed}>{b.star ? '★' : '☆'}</button></td>
       <td className="name"><div className="titled"><Cover b={b} pick={!b.trashed && ['manage', 'edit'].includes(b.role) ? () => pickCover(b) : null} /><div>{b.trashed ? <strong>{b.title}</strong> : <a href={`/b/${b.id}`}>{b.title}</a>}<small>{b.mine ? 'You' : b.owner}, {day(b).toLowerCase()}</small></div></div></td>
       <td className="opt">{b.mine ? 'You' : b.owner}</td><td className="opt">{b.trashed ? `Deleted ${when(b.trashed).toLowerCase()}` : day(b)}</td><td className="opt">{access(b)}</td>
-      <td className="menuwrap">{(b.trashed || ['manage', 'edit'].includes(b.role)) && <button className="quiet" aria-label={`More for ${b.title}`} aria-expanded={menu === b.id} onClick={() => setMenu(menu === b.id ? null : b.id)}>•••</button>}
-        {menu === b.id && <div className="menu">{b.trashed ? <><button onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: false }), 'Board restored.')}>Restore</button><button className="danger" onClick={() => erase(b)}>Delete forever</button></>
-          : <><button onClick={() => rename(b)}>Rename</button><button onClick={() => pickCover(b)}>{b.cover ? 'Change photo' : 'Add photo'}</button>{b.cover && <button onClick={() => setCover(b)}>Remove photo</button>}{b.mine && others.map((t) => <button key={t.id} onClick={() => move(b, t)}>Move to {t.name}</button>)}{b.mine && <button className="danger" onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: true }), 'Moved to the trash for 30 days.')}>Move to trash</button>}</>}</div>}</td>
+      <td className="menuwrap">{(b.trashed ? b.restore : runs || ['manage', 'edit'].includes(b.role)) && <button className="quiet" aria-label={`More for ${b.title}`} aria-expanded={menu === b.id} onClick={() => setMenu(menu === b.id ? null : b.id)}>•••</button>}
+        {menu === b.id && <div className="menu">{b.trashed ? <><button onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: false }), 'Board restored.')}>Restore</button>{runs && <button className="danger" onClick={() => erase(b)}>Delete forever</button>}</>
+          : <>{['manage', 'edit'].includes(b.role) && <><button onClick={() => rename(b)}>Rename</button><button onClick={() => pickCover(b)}>{b.cover ? 'Change photo' : 'Add photo'}</button>{b.cover && <button onClick={() => setCover(b)}>Remove photo</button>}</>}{runs && others.map((t) => <button key={t.id} onClick={() => move(b, t)}>Move to {t.name}</button>)}{runs && <button className="danger" onClick={() => act(() => api('PATCH', `boards/${b.id}`, { trash: true }), 'Moved to the trash for 30 days.')}>Move to trash</button>}</>}</div>}</td>
     </tr>
   );
 
@@ -66,8 +70,9 @@ export function Teams({ home, teamId, view }) {
           <OldBoards teamId={teamId} load={load} teamName={team.name} />
           {(team.boards.length > 0) && <div className="find"><input className="search" type="search" id="find" placeholder="Search by board or owner" aria-label="Search boards" value={find} onChange={(e) => setFind(e.target.value)} />
             {!['recent', 'trash'].includes(view) && <label>Sort by <select id="sort" value={sort[0]} onChange={(e) => { prefs.set('sort', e.target.value); setSort(SORTS.find(([k]) => k === e.target.value)); }}>{SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>}</div>}
+          {view === 'trash' && !runs && boards.some((b) => !b.restore) && <p className="empty">Boards are erased 30 days after they are deleted. To get one back, ask the person who runs this site.</p>}
           {boards.length ? <table className="boards"><thead><tr><th><span className="hide">Star</span></th><th>Name</th><th className="opt">Owner</th><th className="opt">{view === 'trash' ? 'Deleted' : dated[2]}</th><th className="opt">Who can open it</th><th><span className="hide">More</span></th></tr></thead><tbody>{boards.map(row)}</tbody></table>
-            : <p className="empty">{find ? 'No boards match that.' : { all: `${team.name} has no boards yet. Make one, and everyone in the team can open it.`, recent: 'Boards you open show up here.', starred: 'Star a board to keep it here.', trash: 'The trash is empty. Boards you delete stay here for 30 days.' }[view]}</p>}
+            : <p className="empty">{find ? 'No boards match that.' : { all: `${team.name} has no boards yet. Make one, and everyone in the team can open it.`, recent: 'Boards you open show up here.', starred: 'Star a board to keep it here.', trash: runs ? 'The trash is empty. Boards you delete stay here for 30 days.' : 'The trash is empty. Only the person who runs this site can delete boards. If they delete one of yours, it stays here for 30 days.' }[view]}</p>}
         </>)}
       </main>
     </div>

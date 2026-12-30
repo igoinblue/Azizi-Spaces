@@ -91,6 +91,19 @@ export class Directory extends DurableObject {
     }
     return board.link_access;
   }
+  /** Is it in this team member's list? Other people's private boards are not, and one shared only by link is only once they opened it. */
+  listed(b, user) {
+    if (b.owner === user) return true;
+    if (!this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', b.team, user)) return false;
+    return b.team_access !== 'none' || !!this.one('SELECT 1 FROM board_people WHERE board = ? AND user = ?', b.id, user) || (b.link_access !== 'none' && !!this.one('SELECT 1 FROM visits WHERE board = ? AND user = ? AND at > 0', b.id, user));
+  }
+  /** Only the person who runs the site moves and deletes boards, among those they can see. */
+  runsBoard(b, me) {
+    if (!me.owner) stop(403, 'Only the person who runs this site can move or delete boards.');
+    if (!this.listed(b, me.id)) stop(404, 'Not found.');
+  }
+  /** Owners can take a board out of the trash only if the person who runs the site cannot see it there: they put it in before this rule. */
+  mayRestore(b, me) { return me.owner ? this.listed(b, me.id) : b.owner === me.id && !this.listed(b, this.one('SELECT id FROM users WHERE owner = 1').id); }
   async whoIs(token) {
     if (!token) return null;
     return this.one('SELECT u.id, u.email, u.name, u.owner, u.verified, u.google IS NOT NULL AS google, u.pass IS NOT NULL AS pass FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ? AND s.expires > ?', await sha(token), Date.now()) ?? null;
@@ -106,7 +119,7 @@ export class Directory extends DurableObject {
   // ---------- photos in the list ----------
   async readCover(token, boardId, version) {
     const board = this.board(boardId), user = await this.whoIs(token);
-    if (!board || (this.role(user?.id, board) === 'none' && !(user && board.owner === user.id))) return null; // owners see theirs in the trash too
+    if (!board || (this.role(user?.id, board) === 'none' && !(user && (board.owner === user.id || (user.owner && this.listed(board, user.id)))))) return null; // the owner and the person who runs the site see it in the trash too
     return this.one('SELECT type, data FROM covers WHERE board = ? AND version = ?', boardId, version) ?? null;
   }
   /** Anyone with an account who can edit the board. Without `type`, removes it. */
@@ -440,9 +453,9 @@ export class Directory extends DurableObject {
     const role = this.member(id, me), org = this.org();
     const boards = this.all(`SELECT b.id, b.title, b.team_access, b.link_access, b.owner, b.created, b.updated, b.trashed, b.team, b.owner = ? AS mine, u.name AS ownerName, v.at AS opened, v.star AS star, p.role AS personal, c.version AS cover
       FROM boards b JOIN users u ON u.id = b.owner LEFT JOIN visits v ON v.board = b.id AND v.user = ? LEFT JOIN board_people p ON p.board = b.id AND p.user = ? LEFT JOIN covers c ON c.board = b.id WHERE b.team = ?`, me.id, me.id, me.id, id)
-      .filter((b) => b.mine || (!b.trashed && (b.team_access !== 'none' || b.link_access !== 'none' || b.personal)))
+      .filter((b) => b.mine || ((!b.trashed || me.owner) && (b.team_access !== 'none' || b.link_access !== 'none' || b.personal)))
       .filter((b) => b.mine || b.team_access !== 'none' || b.personal || b.opened) // a private board shared by link is not advertised
-      .map((b) => ({ id: b.id, title: b.title, owner: b.ownerName, mine: !!b.mine, role: b.mine ? 'manage' : this.role(me.id, b), team: b.team_access, link: b.link_access, created: b.created, updated: b.updated, trashed: b.trashed, opened: b.opened, star: !!b.star, cover: b.cover }));
+      .map((b) => ({ id: b.id, title: b.title, owner: b.ownerName, mine: !!b.mine, role: b.mine ? 'manage' : this.role(me.id, b), team: b.team_access, link: b.link_access, created: b.created, updated: b.updated, trashed: b.trashed, restore: b.trashed ? this.mayRestore(b, me) : undefined, opened: b.opened, star: !!b.star, cover: b.cover }));
     return {
       ...this.one('SELECT id, name FROM teams WHERE id = ?', id), role, boards, isOrg: id === org, orgRoles: !!org && id !== org,
       members: this.all(`SELECT u.id, u.name, u.email, u.owner AS runs, ${ROLE} AS role, m.joined, EXISTS (SELECT 1 FROM members o WHERE o.user = m.user AND o.team = ?) AS inOrg FROM members m JOIN users u ON u.id = m.user WHERE m.team = ? ORDER BY u.name COLLATE NOCASE`, org ?? '', id),
@@ -610,27 +623,44 @@ export class Directory extends DurableObject {
       await this.boardObject(id).rename(title);
       return;
     }
-    this.owned(id, me);
+    if (body.trash !== undefined) {
+      if (body.trash || !this.mayRestore(b, me)) this.runsBoard(b, me);
+      this.run('UPDATE boards SET trashed = ? WHERE id = ?', body.trash ? b.trashed ?? Date.now() : null, id);
+      if (body.trash && !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + DAY);
+      return this.recheck([id]);
+    }
+    if (body.team !== undefined) return this.moveBoard(b, me, body);
+    this.owned(id, me); this.notInTrash(b);
     const set = [];
     if (body.access !== undefined) set.push(['team_access', oneOf(body.access, ['none', 'view', 'edit'])]);
     if (body.link !== undefined) set.push(['link_access', oneOf(body.link, ['none', 'view', 'edit'])]);
-    if (body.trash !== undefined) { set.push(['trashed', body.trash ? Date.now() : null]); if (body.trash && !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + DAY); }
-    if (body.team !== undefined) { this.member(body.team, me); this.roomFor(body.team); set.push(['team', body.team]); }
-    this.tx(() => {
-      for (const [k, v] of set) this.run(`UPDATE boards SET ${k} = ? WHERE id = ?`, v, id); // k is one of the fixed names above
-      if (body.team !== undefined) this.run('DELETE FROM board_people WHERE board = ? AND user NOT IN (SELECT user FROM members WHERE team = ?)', id, body.team);
-    });
+    this.tx(() => { for (const [k, v] of set) this.run(`UPDATE boards SET ${k} = ? WHERE id = ?`, v, id); }); // k is one of the fixed names above
     await this.recheck([id]);
   }
+  notInTrash(b) { if (b.trashed) stop(400, 'This board is in the trash.'); }
+  /** An owner who is not in the new team would lose sight of the board, so it changes hands, once whoever moves it has agreed (`take`). */
+  async moveBoard(b, me, { team, take }) {
+    this.runsBoard(b, me); this.notInTrash(b); this.member(team, me);
+    if (team === b.team) return;
+    this.roomFor(team);
+    const stays = this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', team, b.owner);
+    if (!stays && !take) return { takes: this.one('SELECT name FROM users WHERE id = ?', b.owner).name };
+    this.tx(() => {
+      this.run('UPDATE boards SET team = ?, owner = ? WHERE id = ?', team, stays ? b.owner : me.id, b.id);
+      this.run('DELETE FROM board_people WHERE board = ? AND (user NOT IN (SELECT user FROM members WHERE team = ?) OR user = (SELECT owner FROM boards WHERE id = ?))', b.id, team, b.id);
+    });
+    await this.recheck([b.id]);
+  }
   async shareWith(id, user, me, body) {
-    const b = this.owned(id, me), role = oneOf(body.role, ['none', 'view', 'edit']);
+    const b = this.owned(id, me), role = oneOf(body.role, ['none', 'view', 'edit']); this.notInTrash(b);
     if (user === me.id || !this.one('SELECT 1 FROM members WHERE team = ? AND user = ?', b.team, user)) stop(400, 'Choose someone in this team.');
     if (role === 'none') this.run('DELETE FROM board_people WHERE board = ? AND user = ?', id, user);
     else this.run('INSERT OR REPLACE INTO board_people (board, user, role) VALUES (?, ?, ?)', id, user, role);
     await this.recheck([id]);
   }
   async destroyBoard(id, me) {
-    if (!this.owned(id, me).trashed) stop(400, 'Move the board to the trash first.');
+    const b = this.board(id) ?? stop(404, 'Not found.'); this.runsBoard(b, me);
+    if (!b.trashed) stop(400, 'Move the board to the trash first.');
     await this.erase(id);
   }
   async erase(id) {

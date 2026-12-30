@@ -28,11 +28,11 @@ The name and colors are in `client/brand.js`. The logo's shapes are in `client/l
 
 | Who | What they can do |
 | --- | --- |
-| Person who runs the site | Rename or delete any team, add teams, and make password reset links. All of this is under Your account |
+| Person who runs the site | Move boards to another team and delete them. Rename or delete any team, add teams, and make password reset links, all under Your account |
 | Team admin | Add teams, invite and remove people, change roles, rename the team |
 | Team manager | Everything a member can, plus add teams, invite people as members and remove members |
 | Team member | Create boards, and open boards shared with the team |
-| Board owner | Choose who can open the board, move it to another team, delete it |
+| Board owner | Choose who can open the board |
 | Guest with a link | View or edit one board without an account, if its owner allows that |
 
 Whoever adds a team is its admin. Members cannot add teams, and only the person who runs the site can delete one. That person is also an admin of every team and cannot be removed or given another role, but other people's private boards stay hidden from them. If you set `SIGNUP` to `open`, each person who signs up without an invite gets a team of their own and is its admin.
@@ -55,7 +55,11 @@ The person who runs the site can choose one team as the organization, under Memb
 
 Each team's own roles are remembered, so **Stop using as the organization** brings them back.
 
-A new board can be edited by its team. A private board is hidden from everyone else, team admins and managers included. When someone leaves or is removed, an admin takes over their boards, private ones too. Deleted boards stay in the trash for 30 days.
+A new board can be edited by its team. A private board is hidden from everyone else, team admins and managers included. When someone leaves or is removed, an admin takes over their boards, private ones too.
+
+Only the person who runs the site can move a board to another team, delete it or take it out of the trash, whoever owns it. Its owner sees it in their trash. Deleted boards are erased after 30 days. If the owner is not in the team a board moves to, the person who moved it becomes its owner, after a question.
+
+Other people's private boards stay hidden from the person who runs the site, so nobody can move or delete those until they are shared or change hands.
 
 The server checks access on every live connection and image, and a change takes effect at once for people who have the board open.
 

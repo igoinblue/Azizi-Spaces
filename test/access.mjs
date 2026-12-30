@@ -139,6 +139,19 @@ await ana.must('PATCH', `boards/${board}`, { trash: true }); await wait(); asser
 await ana.must('PATCH', `boards/${board}`, { trash: false }); assert.equal((await cy.open(board)).role, 'edit');
 await ana.must('PATCH', `boards/${board}`, { trash: true }); await ana.must('DELETE', `boards/${board}`); assert.deepEqual((await ana.open(board)).closed, [4404, 'no such board']); ok('trash, restore and delete');
 
+// Only the person who runs the site moves and deletes boards, whoever owns them
+const second = (await ana.must('POST', 'teams', { name: 'Second' })).id, cys = (await cy.must('POST', `teams/${team}/boards`, { title: 'Cy plans' })).id, listed = async (p, t = team) => (await p.must('GET', `teams/${t}`)).boards.find((x) => x.id === cys);
+await ana.must('PATCH', `teams/${team}/members/${cyId}`, { role: 'admin' });
+for (const body of [{ trash: true }, { trash: false }, { team: second }, { team: second, take: true }]) await cy.no(403, 'PATCH', `boards/${cys}`, body);
+await cy.no(403, 'DELETE', `boards/${cys}`); await eve.no(403, 'PATCH', `boards/${cys}`, { trash: true }); await nobody.no(401, 'PATCH', `boards/${cys}`, { trash: true });
+await ana.must('PATCH', `boards/${cys}`, { trash: true }); assert.equal((await listed(cy)).restore, false); assert.equal((await listed(ana)).restore, true);
+await cy.no(403, 'PATCH', `boards/${cys}`, { trash: false }); await cy.no(403, 'DELETE', `boards/${cys}`); await cy.no(400, 'PATCH', `boards/${cys}`, { access: 'none' }); await ana.no(400, 'PATCH', `boards/${cys}`, { team: second }); // hiding it does not get it back
+await ana.must('PATCH', `boards/${cys}`, { trash: false }); assert.equal((await cy.must('GET', `boards/${cys}`)).role, 'manage'); ok('a board’s owner, even a team admin, cannot move, delete or restore it');
+await cy.must('PATCH', `boards/${cys}`, { access: 'none' }); assert.equal(await listed(ana), undefined); for (const body of [{ trash: true }, { team: second }]) await ana.no(404, 'PATCH', `boards/${cys}`, body); await ana.no(404, 'DELETE', `boards/${cys}`); await cy.no(403, 'PATCH', `boards/${cys}`, { trash: true }); await cy.must('PATCH', `boards/${cys}`, { access: 'edit' }); ok('someone else’s private board stays hidden, and nobody can delete it');
+assert.deepEqual(await ana.must('PATCH', `boards/${cys}`, { team: second }), { takes: 'Cy' }); assert.ok(await listed(ana)); const cyOpen = await cy.open(cys);
+await ana.must('PATCH', `boards/${cys}`, { team: second, take: true }); await wait(); assert.equal(cyOpen.closed[0], 4403); assert.equal((await listed(ana, second)).mine, true); await cy.no(403, 'GET', `boards/${cys}`);
+await ana.must('PATCH', `boards/${cys}`, { trash: true }); await ana.must('DELETE', `boards/${cys}`); ok('moving a board where its owner is not hands it over, after a question');
+
 // Passwords and sessions
 await new Person().no(401, 'POST', 'signin', { email: 'ana@example.com', key: K('b') });
 const { token } = await ana.must('POST', 'reset-links', { email: 'cy@example.com' }), c3 = await cy.open(bens).then(() => cy), fresh = new Person();
