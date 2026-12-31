@@ -78,6 +78,8 @@ Boards made with the earlier version, before accounts, keep working for anyone w
 
 Select a frame by its edge or name to set its background color and corner radius.
 
+Right-click something on a board, or press and hold it on a phone, and choose **Info** to see who made it and who changed it last. Boards record this when they save, from the account that sent the change, so nobody can write it themselves. Things made before version 0.21 have no maker on record. People who only have a view link and no account do not see it.
+
 Stickers are small images, stored once per board however often they are used. The ready-made ones are drawn by `art/stickers.mjs`; people's own are kept with their accounts, up to 100 each.
 
 On a board the mouse wheel zooms toward the pointer, and Shift with the wheel moves sideways. On a trackpad two fingers move the board and a pinch zooms. Browsers do not say which device scrolled, so `client/wheel.js` tells them apart by a wheel's even steps. A mouse with a very fine or free-spinning wheel may be taken for a trackpad; Ctrl and the wheel always zooms.

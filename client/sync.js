@@ -143,6 +143,17 @@ export class Sync {
     this.api.setToast({ message: 'One item could not be saved. It may be too large, or a kind this board does not accept.', duration: 6000 });
   }
 
+  /** Who made and changed these, after saving what is not saved yet. */
+  info(ids, file) {
+    this.save();
+    const n = ++this.n; this.asked ??= new Map();
+    return new Promise((ok, no) => {
+      if (!this.post({ t: 'info', n, ids, file })) return no(new Error('You are offline. Try again when you are connected.'));
+      const end = setTimeout(() => { this.asked.delete(n); no(new Error('The server did not answer. Try again in a moment.')); }, 8000);
+      this.asked.set(n, (m) => { clearTimeout(end); this.asked.delete(n); ok(m); });
+    });
+  }
+
   setTitle(t) { this.title = t; this.titleDirty = !this.post({ t: 'title', title: t }); this.state(); }
   setName(n) { this.name = n; this.post({ t: 'name', name: n }); this.showPeople(); this.state(); }
 
@@ -188,6 +199,7 @@ export class Sync {
       case 'role':
         if ((m.role === 'view') !== (this.role === 'view')) this.api.setToast({ message: m.role === 'view' ? 'You can now only view this board.' : 'You can now edit this board.', duration: 5000 });
         this.role = m.role; this.state(); break;
+      case 'info': this.asked?.get(m.n)?.(m); break;
       case 'title': this.title = m.title; this.state();
     }
   }

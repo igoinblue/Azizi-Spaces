@@ -33,6 +33,9 @@ const spots = [
   // Excalidraw shrinks photos in a way that freezes the page. See client/images.js.
   ['shrinking images', 1, /(\w+)=await (\w+)\(\1,\{maxWidthOrHeight:\w+\}\)/g, '$1=await window.previewImage($1)??await $2($1,{maxWidthOrHeight:1440})'],
   ['image beside the cursor', 1, /=await (\w+)\((\w+),\{maxWidthOrHeight:96\}\)/g, '=await window.previewImage($2,96)??await $1($2,{maxWidthOrHeight:96})'],
+  // "Info" for what is selected. See client/info.jsx.
+  ['right-click menu', 1, /viewModeEnabled\?\[(\w+),\.\.\.(\w+)\]:\[(.{1,400}?),(\$?\w+),(\w+)\]\)\}\);(?=\w+\(this,"handleWheel")/g, 'viewModeEnabled?[window.infoItem,$4,$1,...$2]:[window.infoItem,$3,$4,$5])});'],
+  ['names in the right-click menu', 1, /(let \w+=(\w+)\.name,\w+=)""(?=;return \2\.label&&\(typeof \2\.label=="function")/g, '$1$2.words??""'],
   ['mouse wheel', 1, /if\((\w+)\.preventDefault\(\),\w+\)return;(?=let\{deltaX:\w+,deltaY:\w+\}=\1;if\(\1\.metaKey\|\|\1\.ctrlKey\).{1,400}?\.\.\.(\w+)\(\{viewportX:.{1,120}?nextZoom:(\w+)\()/g, '$&if(window.wheelZoom($1,this,$2,$3))return;'],
   ['largest image', 1, /=1440,(\w+)=4\*1024\*1024,/g, `=1440,$1=${MAX_FILE},`],
 ];

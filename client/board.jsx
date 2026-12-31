@@ -1,6 +1,7 @@
 import './dots.js';
 import './frames.js';
 import './wheel.js';
+import { Info, showInfo } from './info.jsx';
 import { StickerButton, Stickers } from './stickers.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Excalidraw, MainMenu, Footer, convertToExcalidrawElements, CaptureUpdateAction, FONT_FAMILY } from '@excalidraw/excalidraw';
@@ -51,6 +52,7 @@ function Board({ id, home }) {
   const me = home.me, viewing = state.role === 'view';
   const [note, setNote] = useState(null), phone = usePhone();
   const [stickers, setStickers] = useState(false), closeStickers = useCallback(() => setStickers(false), []), sticker = <StickerButton open={stickers} toggle={() => setStickers(!stickers)} />;
+  const [about, setAbout] = useState(null); useEffect(() => showInfo(viewing && !me ? null : setAbout), [viewing, me]);
   const lastNote = useRef(NOTES[0][1]);
   const sync = useMemo(() => {
     let name = me?.name ?? prefs.get('name', '');
@@ -141,14 +143,15 @@ function Board({ id, home }) {
       {stickers && api && !viewing && <Stickers api={api} me={me} onClose={closeStickers} />}
       {phone && state.status === 'offline' && <div className="notes phone warn" role="status">{words}</div>}
       {parts?.lines && !viewing && !editing && <TableHandles key={parts.group} api={api} group={parts.group} lines={parts.lines} />}
-      {parts?.kind === 'image' && !viewing && <Popup box={parts.box} phone={phone}><ImagePanel api={api} sync={sync} {...parts} showLocked={showLocked} name={state.title || 'Board'} /></Popup>}
+      {parts?.kind === 'image' && !viewing && <Popup box={parts.box} phone={phone}><ImagePanel api={api} sync={sync} {...parts} showLocked={showLocked} onInfo={setAbout} name={state.title || 'Board'} /></Popup>}
       {parts && parts.kind !== 'image' && !viewing && !editing && (
         <div className={`parts${phone ? ' phone' : ''}`}>
           {parts.kind === 'frame' ? <FramePanel key={parts.ids.join()} api={api} {...parts} />
-            : <button onClick={() => setEditing({ kind: parts.kind, group: parts.group })}>{parts.kind === 'table' ? 'Edit table' : 'Edit schedule'}</button>}
+            : <><button onClick={() => setEditing({ kind: parts.kind, group: parts.group })}>{parts.kind === 'table' ? 'Edit table' : 'Edit schedule'}</button><button onClick={() => setAbout(api.getSceneElements().filter((e) => e.groupIds.includes(parts.group)).map((e) => e.id))}>Info</button></>}
         </div>)}
       {editing?.kind === 'table' && !viewing && <TableEditor api={api} group={editing.group} onClose={() => setEditing(null)} />}
       {editing?.kind === 'plan' && !viewing && <PlanEditor api={api} group={editing.group} onClose={() => setEditing(null)} />}
+      {about && <Info api={api} sync={sync} ids={about} onClose={() => setAbout(null)} />}
       {sharing && <Share id={id} home={home} onClose={() => setSharing(false)} />}
     </div>
   );

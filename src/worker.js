@@ -18,6 +18,10 @@ const cleanName = (v, fallback, max = 80) => (typeof v === 'string' && v.trim().
 // What others on the board see. Account ids stay on the server.
 const shown = (p) => ({ id: p.id, name: p.user ? p.name : `${p.name} (guest)` });
 
+// Kept up to date by the app itself, not changed by a person: an upload that finished, an arrow attached, the order of things.
+const QUIET = new Set(['version', 'versionNonce', 'updated', 'status', 'index', 'boundElements', 'seed']);
+const changed = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some((k) => !QUIET.has(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+
 function imageResponse(body, type, more) {
   return new Response(body, { headers: {
     ...more,
@@ -194,11 +198,19 @@ export class Board extends DurableObject {
   create(id, title) {
     // WITHOUT ROWID makes each saved change cost one written row, not two.
     this.sql.exec(`
-      CREATE TABLE elements (id TEXT PRIMARY KEY, version INTEGER, nonce INTEGER, gone INTEGER, data TEXT NOT NULL) WITHOUT ROWID;
+      CREATE TABLE elements (id TEXT PRIMARY KEY, version INTEGER, nonce INTEGER, gone INTEGER, data TEXT NOT NULL, made INTEGER, maker TEXT, edited INTEGER, editor TEXT) WITHOUT ROWID;
       CREATE TABLE files (id TEXT PRIMARY KEY, type TEXT, size INTEGER, added INTEGER, data BLOB);
       CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;`);
     this.setMeta('id', id);
     this.setMeta('title', title);
+  }
+
+  /** Who made and last changed each thing. Boards from before 31 December 2026 do not have these yet, and what was on them stays without a maker. */
+  track() {
+    if (this.tracked) return;
+    const have = this.all('PRAGMA table_info(elements)').map((c) => c.name);
+    for (const c of ['made INTEGER', 'maker TEXT', 'edited INTEGER', 'editor TEXT']) if (!have.includes(c.split(' ')[0])) this.sql.exec(`ALTER TABLE elements ADD COLUMN ${c}`);
+    this.tracked = true;
   }
 
   oldTitle() { return this.exists() ? this.getMeta('title') : null; }
@@ -370,6 +382,7 @@ export class Board extends DurableObject {
         if (canEdit && Array.isArray(msg.els)) out.els = msg.els.filter(accepts);
         return this.send(out, ws);
       }
+      case 'info': return this.info(ws, me, msg);
       case 'name':
         if (me.user) return; // account names are changed under Your account
         me.name = cleanName(msg.name, 'Guest', 40);
@@ -393,15 +406,35 @@ export class Board extends DurableObject {
     this.send({ t: 'join', peer: shown(me) }, ws);
   }
 
+  /** About one thing, or several taken together: a table is many shapes. */
+  info(ws, me, { n, ids, file }) {
+    if (!Number.isInteger(n) || !Array.isArray(ids)) return;
+    if (!me.user && me.role === 'view') return ws.send(JSON.stringify({ t: 'info', n })); // names are not for everyone who has a link
+    this.track();
+    const rows = ids.slice(0, 5000).flatMap((id) => (typeof id === 'string' ? this.all("SELECT made, maker, edited, editor, json_extract(data, '$.updated') AS updated FROM elements WHERE id = ?", id) : []));
+    const out = { t: 'info', n, found: rows.length > 0 };
+    if (rows.length && rows.every((r) => r.made)) { const r = rows.reduce((a, b) => (b.made < a.made ? b : a)); out.made = { at: r.made, by: r.maker }; }
+    // Without a record, the browser that changed it last still noted when.
+    const edits = rows.map((r) => (r.edited ? { at: r.edited, by: r.editor } : r.made ? null : { at: r.updated, by: null })).filter((e) => e?.at > 1);
+    if (edits.length) out.edited = edits.reduce((a, b) => (b.at > a.at ? b : a));
+    if (typeof file === 'string') {
+      const f = this.all('SELECT added FROM files WHERE id = ?', file)[0], original = me.role !== 'view' && f && this.aboutOriginal(file);
+      if (f) out.file = { added: f.added, ...(original ? { name: original.name, size: original.size } : {}) };
+    }
+    ws.send(JSON.stringify(out));
+  }
+
   save(ws, me, msg) {
     if (!Array.isArray(msg.els)) return;
+    this.track();
+    const now = Date.now(), name = shown(me).name;
     const kept = [], newer = [], refused = [];
     let count = null;
     this.ctx.storage.transactionSync(() => {
       for (const e of msg.els) {
         const data = accepts(e) && JSON.stringify(e);
         if (!data || data.length > MAX_ELEMENT) { refused.push(e?.id); continue; }
-        const row = this.all('SELECT version, nonce AS versionNonce, data FROM elements WHERE id = ?', e.id)[0];
+        const row = this.all('SELECT version, nonce AS versionNonce, data, made, maker, edited, editor FROM elements WHERE id = ?', e.id)[0];
         if (!beats(e, row)) {
           if (row.version !== e.version || row.versionNonce !== e.versionNonce) newer.push(JSON.parse(row.data));
           continue;
@@ -411,7 +444,8 @@ export class Board extends DurableObject {
           if (count >= MAX_ELEMENTS) { refused.push(e.id); continue; }
           count++;
         }
-        this.sql.exec('INSERT OR REPLACE INTO elements (id, version, nonce, gone, data) VALUES (?, ?, ?, ?, ?)', e.id, e.version, e.versionNonce, e.isDeleted ? Date.now() : null, data);
+        const who = !row ? [now, name, null, null] : changed(JSON.parse(row.data), e) ? [row.made, row.maker, now, name] : [row.made, row.maker, row.edited, row.editor];
+        this.sql.exec('INSERT OR REPLACE INTO elements (id, version, nonce, gone, data, made, maker, edited, editor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', e.id, e.version, e.versionNonce, e.isDeleted ? now : null, data, ...who);
         kept.push(e);
       }
     });

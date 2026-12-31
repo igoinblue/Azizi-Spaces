@@ -8,7 +8,7 @@ import { LIMIT as PROJECTS, newPlan, newRow, problem, readPlan, savePlan, tidyPl
 import { look } from './frames.js';
 import { download, downloadOriginal, wasShrunk } from './images.js';
 
-const kindOf = (e) => (e?.customData?.cell || e?.customData?.grid ? 'table' : e?.customData?.plan ? 'plan' : null);
+export const kindOf = (e) => (e?.customData?.cell || e?.customData?.grid ? 'table' : e?.customData?.plan ? 'plan' : null);
 
 // Read by Excalidraw's More tools menu each time it opens (see vite.config.js).
 let open = () => {};
@@ -110,7 +110,7 @@ export function Popup({ box: [x1, y1, x2, y2], phone, children }) {
   useLayoutEffect(() => { const { offsetWidth, offsetHeight } = el.current; if (offsetWidth !== w || offsetHeight !== h) setSize([offsetWidth, offsetHeight]); });
   const high = 72, low = innerHeight - (phone ? 134 : 68) - h, over = y1 - 44 - h, under = y2 + 16; // 44 leaves room for the turning handle
   const top = over >= high ? Math.min(over, low) : under <= low ? Math.max(under, high) : high + 8;
-  return <div ref={el} className="parts popup" role="toolbar" aria-label="Image tools" style={{ top, left: Math.min(innerWidth - w - 8, Math.max(8, (x1 + x2 - w) / 2)), visibility: w ? 'visible' : 'hidden' }}>{children}</div>;
+  return <div ref={el} className="parts popup" role="toolbar" aria-label="Image tools" style={{ top, left: Math.min(innerWidth - w - 8, Math.max(phone ? 8 : 228 /* beside the style panel */, (x1 + x2 - w) / 2)), visibility: w ? 'visible' : 'hidden' }}>{children}</div>;
 }
 
 const Tool = ({ name, icon, ...rest }) => <button aria-label={name} title={name} {...rest}><Icon d={icon} /><span>{name}</span></button>;
@@ -118,7 +118,7 @@ const Tool = ({ name, icon, ...rest }) => <button aria-label={name} title={name}
 const shortcut = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, ...more }));
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
 
-export function ImagePanel({ api, sync, ids, files, sticker, locked, name, showLocked }) {
+export function ImagePanel({ api, sync, ids, files, sticker, locked, name, showLocked, onInfo }) {
   const { busy, run } = useAction();
   const save = () => run(async () => {
     const have = api.getFiles();
@@ -147,6 +147,7 @@ export function ImagePanel({ api, sync, ids, files, sticker, locked, name, showL
         <Tool name="Duplicate" icon="M7 7h9.5v9.5H7zM13 7V3.5H3.5V13H7" onClick={() => shortcut('d', 'KeyD', MOD)} />
         <Tool name="Delete" icon="M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5" onClick={() => shortcut('Delete', 'Delete')} />
       </>}
+      <Tool name="Info" icon="M10 2.8a7.2 7.2 0 1 0 0 14.4 7.2 7.2 0 0 0 0-14.4M10 9.2v4.2M10 6.5v.1" onClick={() => onInfo(ids)} />
     </>
   );
 }
